@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Stock Ledger</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Roboto+Slab:wght@500;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+    <div id="welcomeScreen">
+        <div class="welcome-card">
+            <div class="welcome-corner tl"></div>
+            <div class="welcome-corner tr"></div>
+            <div class="welcome-corner bl"></div>
+            <div class="welcome-corner br"></div>
+            <div class="welcome-badge">📒</div>
+            <div class="welcome-title">Stock Inventory System</div>
+            <div class="welcome-sub">Track &middot; Record &middot; Reconcile</div>
+            <div class="welcome-divider"></div>
+            <div id="loginFormArea">
+                <div style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:rgba(244,245,239,.5);">Loading…
+                </div>
+            </div>
+            <div class="welcome-note">This login is a simple access screen for this device — it isn't secure
+                authentication, and credentials aren't encrypted. Don't reuse a password you use elsewhere.</div>
+        </div>
+    </div>
+
+    <div class="ledger-app no-print" id="app" style="display:none;">
+        <div class="perf"></div>
+        <div class="header">
+            <div>
+                <h1>Stock Ledger</h1>
+                <div class="sub" id="dateLabel">—</div>
+            </div>
+            <div class="header-right">
+                <span class="nav-user" id="navUser"></span>
+                <button class="dark-toggle" onclick="openChangePasswordModal()">🔑 Change Password</button>
+                <button class="dark-toggle" id="teamModeToggleBtn" onclick="toggleTeamMode()">🌐 Team Mode: Off</button>
+                <button class="dark-toggle" id="darkToggle" onclick="toggleDarkMode()">🌙 Dark</button>
+                <button class="dark-toggle" onclick="doLogout()">Logout</button>
+                <div class="date-stamp" id="statusStamp">RECORDS CURRENT</div>
+            </div>
+        </div>
+
+        <div id="teamModeBanner" class="team-mode-banner" style="display:none;">
+            🌐 <strong>Team Mode is on</strong> — you're viewing this device's separate Team table, not your personal
+            one. This is local to this browser; use Sync via Code or Save/Load Backup to move data elsewhere.
+        </div>
+
+        <div class="tab-bar">
+            <button class="tab-btn active" id="tabLedgerBtn" onclick="showTab('ledger')">📒 Ledger</button>
+            <button class="tab-btn" id="tabReportsBtn" onclick="showTab('reports')">📊 Reports</button>
+        </div>
+
+        <div id="ledgerTab">
+            <div class="ledger-meta-bar">
+                <div class="meta-field">
+                    <label for="bartenderName">Name Of Bartender</label>
+                    <input type="text" id="bartenderName" placeholder="Enter name"
+                        onchange="updateMeta('bartender', this.value)">
+                </div>
+                <div class="meta-field meta-center">
+                    <label for="ledgerDate">Date</label>
+                    <input type="date" id="ledgerDate" onchange="updateMeta('date', this.value)">
+                </div>
+                <div class="meta-field"></div>
+            </div>
+            <div class="summary-row" id="summaryRow"></div>
+
+            <div class="toolbar">
+                <input type="text" id="searchBox" placeholder="Search by brand…" oninput="render()">
+                <button class="btn ghost" onclick="openPOModal()">📋 Purchase Order</button>
+                <button class="btn ghost" onclick="openPastDayModal()">🕘 View Past Day</button>
+                <button class="btn ghost" onclick="openSyncModal()">🔗 Sync via Code</button>
+                <button class="btn ghost" onclick="openFixedGate()">⚙ Fixed</button>
+                <button class="btn ghost" onclick="printLedger()">🖨 Print Ledger</button>
+                <button class="btn ghost" onclick="exportCSV()">📊 Export CSV</button>
+                <button class="btn ghost" onclick="saveBackup()">💾 Save Backup</button>
+                <button class="btn ghost" onclick="triggerLoadBackup()">📂 Load Backup</button>
+                <input type="file" id="backupFileInput" accept=".json" style="display:none"
+                    onchange="handleBackupFile(event)">
+                <button class="btn" onclick="closeAllDays()">Close Day &amp; Carry Forward</button>
+            </div>
+
+            <div class="ledger-wrap">
+                <div class="margin-line"></div>
+                <div id="storageWarning" class="storage-warning" style="display:none"></div>
+                <div id="saveWarning" class="storage-warning" style="display:none"></div>
+                <div class="table-scroll">
+                    <div id="tableHost">
+                        <div
+                            style="padding:40px;text-align:center;font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--ink-soft);">
+                            Loading your stock ledger…
+                        </div>
+                    </div>
+                </div>
+                <div class="below-table">
+                    <span id="rowCountLabel"
+                        style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--ink-soft);"></span>
+                </div>
+            </div>
+            <div class="foot-note">Total Stock = Opening + New Stock &nbsp;·&nbsp; Closing Stock = Total Stock − Sales
+                Stock &nbsp;·&nbsp; Totals = Sales Stock × Price. "Close Day" carries Closing Stock into tomorrow's
+                Opening Stock and logs the entry to Reports.</div>
+        </div>
+
+        <div id="reportsTab" style="display:none;">
+            <div class="rpt-filter-bar">
+                <label style="font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--ink-soft);">View
+                    by:</label>
+                <select id="rptViewSelect" onchange="toggleReportViewMode()">
+                    <option value="all">All Time</option>
+                    <option value="month">By Month</option>
+                </select>
+                <div id="rptMonthWrap" style="display:none;align-items:center;gap:8px;">
+                    <label
+                        style="font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--ink-soft);">Month:</label>
+                    <input type="month" id="rptMonthInput" onchange="renderReports()">
+                </div>
+                <div style="flex:1;"></div>
+                <button class="btn ghost" onclick="exportHistoryCSV()">📊 Export History CSV</button>
+            </div>
+            <div class="summary-row" id="rptSummaryRow"></div>
+            <div class="ledger-wrap">
+                <div class="margin-line"></div>
+                <div class="table-scroll">
+                    <div id="rptTableHost"></div>
+                </div>
+            </div>
+            <div class="foot-note">Every time you use "Close Day" on the Ledger tab, an entry is logged here — one row
+                per brand, per close. Use this to track sales trends over time.</div>
+        </div>
+    </div>
+
+    <!-- Purchase Order Modal -->
+    <div class="modal-overlay no-print" id="poModal">
+        <div class="modal-box">
+            <div class="modal-title">📋 Purchase Order</div>
+            <div class="modal-sub">Brands currently out of stock. Enter quantities to reorder, then print.</div>
+            <div class="table-scroll" style="max-height:340px;overflow-y:auto;">
+                <div id="poTableHost"></div>
+            </div>
+            <div class="modal-actions">
+                <button class="btn ghost" onclick="closePOModal()">Close</button>
+                <button class="btn" onclick="printPurchaseOrder()">🖨 Print Purchase Order</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- View Past Day Modal -->
+    <div class="modal-overlay no-print" id="pastDayModal">
+        <div class="modal-box" style="max-width:760px;">
+            <div class="modal-title">🕘 View a Past Day's Table</div>
+            <div class="modal-sub">Pick a date to see that day's ledger exactly as it stood when it was closed. This is
+                read-only — it won't affect today's table.</div>
+            <div style="display:flex;gap:10px;align-items:center;margin-bottom:14px;flex-wrap:wrap;">
+                <input type="date" id="pastDayInput" class="cell-input" style="width:auto;">
+                <button class="btn" onclick="loadPastDay()">Load</button>
+            </div>
+            <div class="table-scroll" style="max-height:380px;overflow-y:auto;">
+                <div id="pastDayTableHost">
+                    <div
+                        style="padding:20px;text-align:center;font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--ink-soft);">
+                        Pick a date above and click Load.</div>
+                </div>
+            </div>
+            <div class="modal-actions">
+                <button class="btn ghost" onclick="closePastDayModal()">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Archive Confirmation Failure Modal -->
+    <div class="modal-overlay no-print" id="archiveFailModal">
+        <div class="modal-box" style="max-width:480px;">
+            <div class="modal-title">⚠️ Couldn't Confirm Past Tables</div>
+            <div class="modal-sub">
+                We couldn't read your previously archived daily tables, so closing the day was paused rather than risk
+                overwriting them. This usually means one of two things:
+                <br><br>
+                • <strong>This is genuinely your first time</strong> closing a day — nothing's archived yet, so
+                continuing is safe.
+                <br>
+                • <strong>You've closed days before</strong> and this is a temporary connection issue — if so,
+                continuing would
+                erase those earlier archives. If you're not sure which applies, choose Retry.
+            </div>
+            <div class="modal-actions">
+                <button class="btn ghost" onclick="cancelCloseDay()">Cancel</button>
+                <button class="btn ghost" onclick="retryCloseDay()">Retry</button>
+                <button class="btn" onclick="proceedCloseDayAnyway()">This is my first time — Continue</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Restore Confirmation Modal -->
+    <div class="modal-overlay no-print" id="restoreConfirmModal">
+        <div class="modal-box" style="max-width:460px;">
+            <div class="modal-title">⚠️ Replace Current Ledger?</div>
+            <div class="modal-sub">Restoring this backup will replace everything currently in your ledger and history.
+                This can't be undone unless you have another backup.</div>
+            <div class="modal-actions">
+                <button class="btn ghost" onclick="cancelRestore()">Cancel</button>
+                <button class="btn" onclick="confirmRestore()">Yes, Restore Backup</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Change Password Modal -->
+    <div class="modal-overlay no-print" id="changePasswordModal">
+        <div class="modal-box" style="max-width:420px;">
+            <div class="modal-title">🔑 Change Password</div>
+            <div class="modal-sub">Still a soft access screen, not real security — but this lets you rotate your
+                password without resetting the whole login.</div>
+            <div class="login-form" style="text-align:left;padding:0;">
+                <label class="login-label" for="cpCurrent">Current password</label>
+                <input class="login-input" type="password" id="cpCurrent" autocomplete="current-password"
+                    onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('cpNew').focus();}">
+                <label class="login-label" for="cpNew">New password</label>
+                <input class="login-input" type="password" id="cpNew" autocomplete="new-password"
+                    onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('cpConfirm').focus();}">
+                <label class="login-label" for="cpConfirm">Confirm new password</label>
+                <input class="login-input" type="password" id="cpConfirm" autocomplete="new-password"
+                    onkeydown="if(event.key==='Enter'){event.preventDefault();submitChangePassword();}">
+                <div id="cpError" class="login-error" style="display:none;"></div>
+            </div>
+            <div class="modal-actions">
+                <button class="btn ghost" onclick="closeChangePasswordModal()">Cancel</button>
+                <button class="btn" onclick="submitChangePassword()">Update Password</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Sync via Code Modal -->
+    <div class="modal-overlay no-print" id="syncModal">
+        <div class="modal-box" style="max-width:520px;">
+            <div class="modal-title">🔗 Sync via Code</div>
+            <div class="modal-sub">
+                A quick way to move today's table to another device without downloading a file. This carries the table,
+                brand list, and bartender/date — not your sales history or day archives (use Save Backup for a full
+                copy).
+            </div>
+            <button class="btn" onclick="copySyncCode()">📋 Copy This Table as a Code</button>
+            <textarea id="syncCodeOutput" class="cell-input" readonly
+                style="display:none;width:100%;height:70px;font-size:10.5px;margin-top:10px;"
+                onclick="this.select()"></textarea>
+            <div style="margin-top:18px;">
+                <label class="login-label" for="pasteSyncInput">Paste a code from another device</label>
+                <textarea id="pasteSyncInput" class="cell-input"
+                    style="width:100%;height:70px;font-size:10.5px;"></textarea>
+                <button class="btn ghost" style="margin-top:8px;" onclick="loadSyncCode()">Load Code</button>
+            </div>
+            <div class="modal-actions">
+                <button class="btn ghost" onclick="closeSyncModal()">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Sync Restore Confirmation Modal -->
+    <div class="modal-overlay no-print" id="syncConfirmModal">
+        <div class="modal-box" style="max-width:460px;">
+            <div class="modal-title">⚠️ Replace Current Table?</div>
+            <div class="modal-sub">This replaces your current table and bartender/date with the data from that code.
+                Your sales history and day archives are not affected.</div>
+            <div class="modal-actions">
+                <button class="btn ghost" onclick="cancelSyncRestore()">Cancel</button>
+                <button class="btn" onclick="confirmSyncRestore()">Yes, Load This Data</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Fixed Section: Password Gate -->
+    <div class="modal-overlay no-print" id="fixedGateModal">
+        <div class="modal-box" style="max-width:400px;">
+            <div class="modal-title">🔒 Fixed Section</div>
+            <div class="modal-sub">This controls the Brand and Price columns for the whole ledger — enter your
+                password to continue.</div>
+            <div class="login-form" style="text-align:left;padding:0;">
+                <label class="login-label" for="fixedGatePass">Password</label>
+                <div class="pwd-field">
+                    <input class="login-input" type="password" id="fixedGatePass" autocomplete="current-password"
+                        oninput="clearFixedGateError()"
+                        onkeydown="if(event.key==='Enter'){event.preventDefault();submitFixedGate();}">
+                    <button type="button" class="pwd-toggle-btn" id="pwdToggle_fixedGatePass" aria-label="Show password" aria-pressed="false" onclick="togglePwdVisibility('fixedGatePass')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+                </div>
+                <div id="fixedGateError" class="login-error" style="display:none;"></div>
+            </div>
+            <div class="modal-actions">
+                <button class="btn ghost" onclick="closeFixedGate()">Cancel</button>
+                <button class="btn" id="fixedGateSubmitBtn" onclick="submitFixedGate()">Continue</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Fixed Section: Brand & Price Master Config -->
+    <div class="modal-overlay no-print" id="fixedModal">
+        <div class="modal-box" style="max-width:840px;">
+            <div class="modal-title">⚙ Fixed — Brand &amp; Price Configuration</div>
+            <div class="modal-sub">
+                This is the master list of brands and prices for the main Stock Ledger. Brand order here sets the
+                order in the ledger, and prices here are used for the ledger's Totals. Existing stock numbers
+                (Opening/New/Sales) for brands you keep are preserved when you save.
+            </div>
+            <div class="table-scroll" style="max-height:360px;overflow:auto;">
+                <div id="fixedTableHost"></div>
+            </div>
+            <button class="btn ghost" style="margin-top:10px;" onclick="addFixedColumn()">+ Add Column</button>
+            <div id="fixedSaveMsg" class="fixed-save-msg" style="display:none;"></div>
+            <div class="modal-actions">
+                <button class="btn ghost" onclick="closeFixedModal()">Close</button>
+                <button class="btn" onclick="saveFixedConfig()">💾 Save</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="print-only" id="poPrintArea"></div>
+    <div class="print-only" id="ledgerPrintArea"></div>
+
+    <script src="js/storage.js"></script>
+    <script src="js/login.js"></script>
+    <script src="js/inventory.js"></script>
+</body>
+
+</html>
