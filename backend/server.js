@@ -1,4 +1,4 @@
-require('dotenv').config();
+;require('dotenv').config();
 
 const express = require('express');
 const session = require('express-session');
@@ -7,6 +7,7 @@ const path = require('path');
 const pool = require('./db');
 const authRoutes = require('./routes/auth');
 const teamsRoutes = require('./routes/teams');
+const workspacesRoutes = require('./routes/workspaces');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
@@ -50,6 +51,9 @@ app.use('/api/auth', authRoutes);
 
 // Team management routes
 app.use('/api/teams', teamsRoutes);
+
+// Workspace management routes
+app.use('/api/workspaces', workspacesRoutes);
 
 // Serve frontend
 app.get('/', (req, res) => {
