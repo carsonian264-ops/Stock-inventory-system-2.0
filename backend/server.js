@@ -1,14 +1,50 @@
+require('dotenv').config();
+
 const express = require('express');
+const session = require('express-session');
+const connectPgSimple = require('connect-pg-simple');
 const path = require('path');
 const pool = require('./db');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+if (!process.env.SESSION_SECRET) {
+    throw new Error('SESSION_SECRET is missing from .env');
+}
+
+const PgSession = connectPgSimple(session);
+
+const sessionStore = new PgSession({
+    pool,
+    tableName: 'user_sessions',
+    createTableIfMissing: true
+});
+
+// Trust the HTTPS proxy in production
+if (process.env.NODE_ENV === 'production') {
+    app.set('trust proxy', 1);
+}
+
 // Middleware
 app.use(express.json());
 
-// Serve the frontend
+// Session configuration
+app.use(session({
+    store: sessionStore,
+    name: 'stock.sid',
+    secret: process.env.SESSION_SECRET,
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        maxAge: 12 * 60 * 60 * 1000
+    }
+}));
+
+// Serve frontend
 app.get('/', (req, res) => {
     res.sendFile(path.join(__dirname, '..', 'index.html'));
 });
