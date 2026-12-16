@@ -127,10 +127,18 @@ CREATE TABLE IF NOT EXISTS fixed_config (
     price NUMERIC(12, 2) NOT NULL DEFAULT 0,
     position INTEGER NOT NULL DEFAULT 0,
 
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 
-    UNIQUE (workspace_id, brand)
 );
+
+    -- Allow multiple blank placeholders while enforcing unique
+    -- non-empty brand names within each workspace.
+    CREATE UNIQUE INDEX IF NOT EXISTS fixed_config_workspace_brand_nonblank_unique_idx
+    ON fixed_config (
+    workspace_id,
+    LOWER(BTRIM(brand))
+)
+WHERE BTRIM(brand) <> '';
 
 CREATE INDEX IF NOT EXISTS fixed_config_workspace_idx
 ON fixed_config(workspace_id);
