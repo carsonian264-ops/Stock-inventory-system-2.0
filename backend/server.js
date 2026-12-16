@@ -5,7 +5,7 @@ const session = require('express-session');
 const connectPgSimple = require('connect-pg-simple');
 const path = require('path');
 const pool = require('./db');
-
+const authRoutes = require('./routes/auth');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
@@ -43,6 +43,9 @@ app.use(session({
         maxAge: 12 * 60 * 60 * 1000
     }
 }));
+
+// Authentication routes
+app.use('/api/auth', authRoutes);
 
 // Serve frontend
 app.get('/', (req, res) => {
