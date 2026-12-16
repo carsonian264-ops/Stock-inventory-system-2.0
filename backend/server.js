@@ -6,6 +6,7 @@ const connectPgSimple = require('connect-pg-simple');
 const path = require('path');
 const pool = require('./db');
 const authRoutes = require('./routes/auth');
+const teamsRoutes = require('./routes/teams');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
@@ -46,6 +47,9 @@ app.use(session({
 
 // Authentication routes
 app.use('/api/auth', authRoutes);
+
+// Team management routes
+app.use('/api/teams', teamsRoutes);
 
 // Serve frontend
 app.get('/', (req, res) => {
