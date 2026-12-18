@@ -124,7 +124,7 @@ CREATE TABLE IF NOT EXISTS fixed_config (
         REFERENCES inventory_workspaces(id) ON DELETE CASCADE,
 
     brand VARCHAR(150) NOT NULL,
-    price NUMERIC(12, 2) NOT NULL DEFAULT 0,
+    price NUMERIC(12, 2) DEFAULT 0,
     position INTEGER NOT NULL DEFAULT 0,
 
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -164,7 +164,7 @@ CREATE TABLE IF NOT EXISTS sales_history (
     closing NUMERIC(12, 2) NOT NULL DEFAULT 0,
 
     price NUMERIC(12, 2) NOT NULL DEFAULT 0,
-    totals JSONB NOT NULL DEFAULT '{}'::jsonb
+    totals NUMERIC(12, 2) NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS sales_history_workspace_idx

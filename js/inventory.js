@@ -27,6 +27,7 @@
     let storageOK = true;
     let failedSaveKeys = new Set();
     let teamMode = false;
+    let activeWorkspace = null;
     let meta = { bartender: '', date: '' };
 
 
@@ -187,63 +188,120 @@
         msg.style.display = 'block';
     }
 
-    window.saveFixedConfig = async function () {
-        // 1. Read + trim brand names, skipping fully blank columns.
-        const cleaned = fixedConfig
-            .map(c => ({ brand: (c.brand || '').trim(), price: c.price === '' || c.price == null ? 0 : Math.max(0, Number(c.price) || 0) }))
-            .filter(c => c.brand !== '');
 
-        // 2. Reject duplicate brand names (case-insensitive) rather than silently merging them.
-        const seen = new Set();
-        for (const c of cleaned) {
-            const key = c.brand.toLowerCase();
-            if (seen.has(key)) {
-                showFixedSaveMsg(`Duplicate brand "${c.brand}" — please use each brand name only once.`, true);
-                return;
-            }
-            seen.add(key);
-        }
+window.saveFixedConfig = async function () {
+    // 1. Prepare the complete Fixed configuration.
+    const cleaned = fixedConfig
+        .map(c => ({
+            brand: (c.brand || '').trim(),
+            price: c.price === '' || c.price == null
+                ? 0
+                : Math.max(0, Number(c.price) || 0)
+        }))
+        .filter(c => c.brand !== '');
 
-        // 3. Brand and Price are read-only in the Main Ledger, so removing a brand from
-        // this list takes it out of the active ledger entirely — not just unlocks it.
-        // Previously closed/archived days (Reports, "View Past Day") are untouched by
-        // this either way, since those are separate saved snapshots. What's at risk is
-        // only *today's* not-yet-closed numbers for a brand being dropped, so warn and
-        // require explicit confirmation before proceeding if any exist.
-        const cleanedKeys = new Set(cleaned.map(c => c.brand.toLowerCase()));
-        const aboutToLoseActivity = rows.filter(r => {
-            const key = (r.brand || '').trim().toLowerCase();
-            if (!key || cleanedKeys.has(key)) return false;
-            return Number(r.opening) > 0 || Number(r.newStock) > 0 || Number(r.sales) > 0;
-        });
-        if (aboutToLoseActivity.length > 0) {
-            const list = aboutToLoseActivity.map(r => `"${r.brand}"`).join(', ');
-            const proceed = confirm(
-                `${list} ${aboutToLoseActivity.length === 1 ? 'is' : 'are'} no longer in this Fixed list and ` +
-                `${aboutToLoseActivity.length === 1 ? 'has' : 'have'} unsaved stock entered today (Opening/New/Sales). ` +
-                `Removing them here also removes them from today's active Main Ledger — that stock entry won't be ` +
-                `recoverable unless today has already been closed for them.\n\nThis does NOT affect any previously ` +
-                `closed day or Reports history.\n\nRemove them anyway?`
+    // 2. Reject duplicate brand names.
+    const seen = new Set();
+
+    for (const entry of cleaned) {
+        const key = entry.brand.toLowerCase();
+
+        if (seen.has(key)) {
+            showFixedSaveMsg(
+                `Duplicate brand "${entry.brand}" — use each brand only once.`,
+                true
             );
-            if (!proceed) return;
-        }
-
-        // 4. Persist the full column set (including any blank columns left as placeholders)
-        // so the administrator sees the same layout next time they open Fixed.
-        const ok = await saveWithRetry('stock_fixed', JSON.stringify(fixedConfig), teamMode);
-        if (!ok) {
-            showFixedSaveMsg("Couldn't save the Fixed configuration right now — please try again.", true);
             return;
         }
 
-        // 5. Sync the cleaned, ordered brand/price list into the main ledger.
-        syncFixedToLedger(cleaned);
-        await saveRows();
+        seen.add(key);
+    }
+
+    // 3. Save through PostgreSQL.
+    // Preserve blank columns in the original configuration.
+    async function saveToPostgres(confirmRemoval = false) {
+        return await window.AppAPI.request('/api/inventory/fixed', {
+            method: 'PUT',
+            body: {
+                fixedConfig,
+                ...(confirmRemoval ? { confirmRemoval: true } : {})
+            }
+        });
+    }
+
+    try {
+        let result;
+
+        try {
+            result = await saveToPostgres(false);
+
+        } catch (error) {
+            // The backend identified inventory activity that would be removed.
+            if (
+                error.status !== 409 ||
+                error.data?.requiresConfirmation !== true
+            ) {
+                throw error;
+            }
+
+            const affectedRows = Array.isArray(error.data.affectedRows)
+                ? error.data.affectedRows
+                : [];
+
+            const details = affectedRows.map(row =>
+                `${row.brand}: Opening ${row.opening}, ` +
+                `New stock ${row.newStock}, Sales ${row.sales}`
+            ).join('\n');
+
+            const proceed = confirm(
+                'The following brands contain active inventory:\n\n' +
+                details +
+                '\n\nRemoving them will delete their active inventory ' +
+                'records. Previously archived days and sales history ' +
+                'are preserved.\n\nRemove these brands anyway?'
+            );
+
+            if (!proceed) {
+                showFixedSaveMsg('Save cancelled. No changes were made.', false);
+                return;
+            }
+
+            // Retry only after explicit user confirmation.
+            result = await saveToPostgres(true);
+        }
+
+        // 4. PostgreSQL has saved Fixed and synchronized inventory atomically.
+        // Reload the canonical inventory, including IDs generated by the backend.
+        await loadRows();
+
+        if (!storageOK) {
+            showFixedSaveMsg(
+                'Fixed was saved, but inventory refresh failed. Refresh the page before continuing.',
+                true
+            );
+
+            flashStatus('FIXED SAVED — INVENTORY REFRESH FAILED', true);
+            return;
+        }
+
         render();
 
-        showFixedSaveMsg('Fixed data saved successfully. Main Ledger updated.', false);
+        showFixedSaveMsg(
+            'Fixed configuration saved successfully. Main Ledger updated.',
+            false
+        );
+
         flashStatus('FIXED CONFIG SAVED — LEDGER UPDATED');
-    };
+
+    } catch (error) {
+        console.error('PostgreSQL Fixed save failed:', error);
+
+        showFixedSaveMsg(
+            error.message || 'Could not save Fixed configuration.',
+            true
+        );
+    }
+};
 
     function syncFixedToLedger(list) {
         // list: [{brand, price}] — trimmed, de-duplicated, in the exact order the
@@ -329,26 +387,6 @@
         return await saveWithRetry('stock_daily_tables', JSON.stringify(list), teamMode);
     }
 
-    async function appendHistory(entry) {
-        const { ok, data: hist } = await getHistory();
-        let list = hist;
-        if (!ok) {
-            const proceed = confirm(
-                "Couldn't confirm your existing sales history — this may just mean nothing's been logged yet, or it could " +
-                "be a temporary connection issue. Continuing will start the history log fresh; if you've logged entries " +
-                "before, this could erase them. Continue anyway?"
-            );
-            if (!proceed) {
-                flashStatus('DAY CLOSED, BUT NOT LOGGED — HISTORY NOT CONFIRMED', true);
-                return;
-            }
-            list = [];
-        }
-        list.push(entry);
-        const saved = await saveWithRetry('stock_history', JSON.stringify(list), teamMode);
-        if (!saved) { flashStatus('HISTORY SAVE FAILED', true); }
-    }
-
     function flashStatus(msg, isError) {
         const el = document.getElementById('statusStamp');
         el.textContent = msg;
@@ -387,61 +425,40 @@
     };
 
     // ---------- TEAM MODE ----------
-    // This is a browser-only app with no backend, so there's no way for it to truly
-    // sync data between different people or different devices in real time. Team Mode
-    // is a deliberately honest, local-only feature instead: it points all reads/writes
-    // at a second storage pool (shared:true) on THIS device, separate from your
-    // personal one (shared:false). That's genuinely useful for e.g. a shared till
-    // computer where you want one "Team" table kept apart from personal scratch data —
-    // it is NOT a substitute for real cross-device sharing. For that, use Sync via
-    // Code or Save/Load Backup, which work identically regardless of Team Mode.
-    // It's off by default and never turns on without a clear confirmation explaining
-    // exactly what it does, since it changes which data you're looking at.
-    async function initTeamMode() {
-        try {
-            const res = await window.storage.get('ui_team_mode');
-            teamMode = res ? JSON.parse(res.value) === true : false;
-        } catch (e) {
-            teamMode = false;
-        }
-        updateTeamModeUI();
-    }
+
+    // ---------- POSTGRESQL WORKSPACE SWITCHING ----------
 
     function updateTeamModeUI() {
+        const isTeamWorkspace =
+            activeWorkspace?.workspace_type === 'team';
+
+        teamMode = isTeamWorkspace;
+
         const banner = document.getElementById('teamModeBanner');
         const btn = document.getElementById('teamModeToggleBtn');
-        if (banner) banner.style.display = teamMode ? 'flex' : 'none';
-        if (btn) btn.textContent = teamMode ? '🌐 Team Mode: On' : '🌐 Team Mode: Off';
-    }
 
-    async function reloadForModeSwitch() {
-        loaded = false;
-        metaLoaded = false;
-        await loadRows();
-        await loadMeta();
+        if (banner) {
+            banner.style.display = isTeamWorkspace ? 'flex' : 'none';
+        }
+
+        if (btn) {
+            btn.textContent = '🌐 Switch Workspace';
+        }
     }
 
     window.toggleTeamMode = async function () {
-        if (teamMode) {
-            if (!confirm('Turn off Team Mode? You will go back to your personal table — the Team table stays exactly as it is, ready for next time.')) return;
-            teamMode = false;
-        } else {
-            const proceed = confirm(
-                "Turn on Team Mode?\n\nThis app runs entirely in your browser, so there's no server tying multiple " +
-                "people or devices together automatically. What Team Mode actually does: it switches this browser to a " +
-                "SECOND, separate local table (\"Team\") instead of your personal one — useful for keeping a shared " +
-                "shift/bar table apart from a personal scratch table on a shared computer. Your personal table is not " +
-                "deleted or merged; it's just set aside, and turning Team Mode off returns you to it exactly as you left it.\n\n" +
-                "To actually move this table to another device or person, use Sync via Code or Save Backup / Load Backup " +
-                "— those work the same whether Team Mode is on or off."
-            );
-            if (!proceed) return;
-            teamMode = true;
+        if (!activeWorkspace) {
+            flashStatus('NO ACTIVE WORKSPACE', true);
+            return;
         }
-        try { await window.storage.set('ui_team_mode', JSON.stringify(teamMode)); } catch (e) { /* non-critical: this is just a personal display preference */ }
-        updateTeamModeUI();
-        await reloadForModeSwitch();
-        flashStatus(teamMode ? 'TEAM MODE ON — VIEWING TEAM TABLE' : 'TEAM MODE OFF — VIEWING YOUR TABLE');
+
+        if (!window.AppLogin ||
+            typeof window.AppLogin.showWorkspacePicker !== 'function') {
+            flashStatus('WORKSPACE SELECTOR UNAVAILABLE', true);
+            return;
+        }
+
+        await window.AppLogin.showWorkspacePicker();
     };
 
     // ---------- TABS ----------
@@ -559,11 +576,7 @@
             <td class="num" data-label="Price (Ksh)">${priceCell}</td>
             <td class="num" data-label="Totals"><span class="computed-val">${money(totals)}</span><span class="computed-sub">Ksh</span></td>
             <td class="center" data-label="Status">${stamp}</td>
-            <td class="center" data-label="Actions">
-              <div class="row-actions">
-                <button class="icon-btn" title="Close day &amp; carry forward" onclick="closeDay('${r.id}')">${closeIcon}</button>
-              </div>
-            </td>
+
           </tr>
         `;
         }).join('');
@@ -582,7 +595,6 @@
               <th class="num">Price (Ksh)</th>
               <th class="num">Totals</th>
               <th class="center">Status</th>
-              <th class="center">Actions</th>
             </tr>
           </thead>
           <tbody>${bodyRows}</tbody>
@@ -636,120 +648,81 @@
         flashStatus('SALES RESET — ' + (r.brand || 'row'));
     };
 
-    window.closeDay = async function (id) {
-        const r = rows.find(x => x.id === id);
-        if (!r) return;
-        const closing = closingOf(r);
-        await appendHistory({
-            rowId: r.id, brand: r.brand, date: new Date().toISOString(),
-            opening: r.opening, newStock: r.newStock, sales: r.sales, closing,
-            price: r.price, totals: totalsOf(r)
-        });
-        r.opening = closing;
-        r.newStock = 0;
-        r.sales = 0;
-        saveRows();
-        render();
-        flashStatus('DAY CLOSED — ' + (r.brand || 'row'));
-    };
-
-    let pendingCloseDayDate = null;
+    // ---------- POSTGRESQL ATOMIC DAY CLOSING ----------
 
     window.closeAllDays = async function () {
         if (rows.length === 0) return;
-        await attemptCloseDay(false);
-    };
 
-    window.retryCloseDay = async function () {
-        document.getElementById('archiveFailModal').classList.remove('show');
-        await attemptCloseDay(false);
-    };
-
-    window.proceedCloseDayAnyway = async function () {
-        document.getElementById('archiveFailModal').classList.remove('show');
-        await attemptCloseDay(true);
-    };
-
-    window.cancelCloseDay = function () {
-        document.getElementById('archiveFailModal').classList.remove('show');
-    };
-
-    async function attemptCloseDay(skipArchiveConfirmation) {
-        // Archive today's full table as a snapshot before touching it — this is what
-        // "View Past Day" reads from. Gated the same cautious way as everything else
-        // that writes: if we can't confirm what's already archived, don't silently
-        // overwrite it — offer a clear, explicit choice instead of just blocking.
-        const archiveDate = (meta.date && meta.date.trim()) || new Date().toISOString().slice(0, 10);
-        let dailyTables;
-        if (skipArchiveConfirmation) {
-            dailyTables = [];
-        } else {
-            const { ok: archiveReadOk, data } = await getDailyTables();
-            if (!archiveReadOk) {
-                pendingCloseDayDate = archiveDate;
-                document.getElementById('archiveFailModal').classList.add('show');
-                return;
-            }
-            dailyTables = data;
-        }
-
-        const snapshot = {
-            date: archiveDate,
-            bartender: meta.bartender || '',
-            rows: JSON.parse(JSON.stringify(rows)),
-            closedAt: new Date().toISOString()
-        };
-        const updatedTables = dailyTables.filter(t => t.date !== archiveDate);
-        updatedTables.push(snapshot);
-        const archiveSaved = await saveDailyTables(updatedTables);
-        if (!archiveSaved) {
-            flashStatus('DAY NOT CLOSED — ARCHIVE SAVE FAILED', true);
+        if (!activeWorkspace) {
+            flashStatus('NO ACTIVE WORKSPACE', true);
             return;
         }
 
-        // Log each row to the sales-history trend log, then carry stock forward.
-        // Batched into one read/write for the whole action (not per row) so a read
-        // failure only ever asks once, instead of once per row in the table.
-        const { ok: histReadOk, data: histData } = await getHistory();
-        let hist = histReadOk ? histData : null;
-        if (!histReadOk) {
-            const proceed = confirm(
-                "Couldn't confirm your existing sales history — this may just mean nothing's been logged yet, or it could " +
-                "be a temporary connection issue. Continuing will start the history log fresh; if you've logged entries " +
-                "before, this could erase them.\n\nContinue logging history for this close? (Choosing Cancel still closes " +
-                "the day and moves stock forward — it just skips the history log entry this time.)"
+        try {
+            flashStatus('CLOSING DAY…');
+
+            // One PostgreSQL transaction handles:
+            // Archive, sales history, stock carry-forward and metadata.
+            const result = await window.AppAPI.request(
+                '/api/inventory/close-day',
+                { method: 'POST' }
             );
-            hist = proceed ? [] : null;
-        }
-        for (const r of rows) {
-            const closing = closingOf(r);
-            if (hist !== null) {
-                hist.push({
-                    rowId: r.id, brand: r.brand, date: new Date().toISOString(),
-                    opening: r.opening, newStock: r.newStock, sales: r.sales, closing,
-                    price: r.price, totals: totalsOf(r)
-                });
+
+            if (
+                result.status !== 'success' ||
+                !result.nextMetadata
+            ) {
+                throw new Error('Invalid day-closing response.');
             }
-            r.opening = closing;
-            r.newStock = 0;
-            r.sales = 0;
-        }
-        if (hist !== null) {
-            const histSaved = await saveWithRetry('stock_history', JSON.stringify(hist), teamMode);
-            if (!histSaved) { flashStatus('HISTORY SAVE FAILED', true); }
-        }
 
-        // Advance the working date to the next day, ready for the new table.
-        const nextDate = new Date(archiveDate + 'T00:00:00');
-        nextDate.setDate(nextDate.getDate() + 1);
-        meta.date = nextDate.toISOString().slice(0, 10);
-        const dateEl = document.getElementById('ledgerDate');
-        if (dateEl) dateEl.value = meta.date;
-        saveMeta();
+            // Retrieve the committed inventory from PostgreSQL.
+            await loadRows();
 
-        saveRows();
-        render();
-        flashStatus(`${archiveDate} ARCHIVED — NEW TABLE STARTED FOR ${meta.date}`);
+            if (!storageOK) {
+                flashStatus(
+                    'DAY CLOSED — INVENTORY REFRESH FAILED',
+                    true
+                );
+
+                alert(
+                    'The day was successfully closed in PostgreSQL, ' +
+                    'but the updated inventory could not be retrieved. ' +
+                    'Refresh the application before making further changes.'
+                );
+
+                return;
+            }
+
+            // Update metadata using the values returned by the transaction.
+            meta = {
+                bartender: result.nextMetadata.bartender || '',
+                date: result.nextMetadata.date || ''
+            };
+
+            const nameEl = document.getElementById('bartenderName');
+            const dateEl = document.getElementById('ledgerDate');
+
+            if (nameEl) nameEl.value = meta.bartender;
+            if (dateEl) dateEl.value = meta.date;
+
+            metaLoaded = true;
+
+            render();
+
+            flashStatus(
+                `${result.archive.date} ARCHIVED — ` +
+                `NEW TABLE STARTED FOR ${meta.date}`
+            );
+
+        } catch (error) {
+            console.error('PostgreSQL day closing failed:', error);
+
+            const message =
+                error.message || 'Could not close the inventory day.';
+
+            flashStatus('DAY NOT CLOSED — ' + message, true);
+            alert(message);
+        }
     };
 
     window.exportCSV = function () {
@@ -1276,33 +1249,54 @@
         }
     }
 
-    window.AppInventory = { flashStatus, openFixedEditor, prefillBartenderIfEmpty };
 
+    // ---------- POSTGRESQL WORKSPACE ACTIVATION ----------
+    async function activateWorkspace(workspace) {
+        if (!workspace || !workspace.id) {
+            throw new Error('A valid workspace must be selected.');
+        }
+
+        // Store the authorized PostgreSQL workspace.
+        activeWorkspace = workspace;
+
+        // The selected PostgreSQL workspace determines the data context.
+        teamMode = workspace.workspace_type === 'team';
+
+        loaded = false;
+        metaLoaded = false;
+        storageOK = true;
+
+        updateTeamModeUI();
+
+        // Load data only after workspace authorization.
+        await loadRows();
+
+        if (!storageOK) {
+            throw new Error('Could not load inventory from PostgreSQL.');
+        }
+
+        await loadMeta();
+        await loadFixedConfig();
+    }
+
+    window.AppInventory = {
+        flashStatus,
+        openFixedEditor,
+        prefillBartenderIfEmpty,
+        activateWorkspace
+    };
+
+    // ---------- APPLICATION STARTUP ----------
     async function initApp() {
-        // Login form first — it's the very first thing the user sees.
-        await window.AppLogin.loadLoginCreds().catch(function (e) {
-            console.error('Login state load crashed unexpectedly', e);
+        // Theme preferences can load without authentication.
+        await initTheme().catch(
+            e => console.warn('Theme initialization failed:', e)
+        );
+
+        // Authentication decides whether inventory should load.
+        await window.AppLogin.loadLoginCreds().catch(e => {
+            console.error('Authentication initialization failed:', e);
         });
-
-        // Team Mode preference next — must resolve before loading rows/meta/history,
-        // since it decides which storage pool (personal or team) those reads use.
-        await initTeamMode().catch(e => console.warn('Team Mode init failed (non-critical, defaults to off)', e));
-
-        // Load the stock rows next — this is the data that matters most,
-        // and it renders the table (or the retry banner) as soon as it resolves.
-        await loadRows().catch(function (e) {
-            console.error('Loading crashed unexpectedly', e);
-            const host = document.getElementById('tableHost');
-            if (host) {
-                host.innerHTML = `<div style="padding:40px;text-align:center;font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--margin-red);">
-            Something went wrong while loading (${escapeHtml(e && e.message ? e.message : String(e))}).<br>
-            Please try refreshing the page.
-          </div>`;
-            }
-        });
-
-        await loadMeta().catch(e => console.warn('Meta init failed (non-critical)', e));
-        await initTheme().catch(e => console.warn('Theme init failed (non-critical)', e));
     }
 
     initApp();

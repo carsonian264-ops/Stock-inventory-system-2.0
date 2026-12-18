@@ -42,7 +42,7 @@
             <div class="header-right">
                 <span class="nav-user" id="navUser"></span>
                 <button class="dark-toggle" onclick="openChangePasswordModal()">🔑 Change Password</button>
-                <button class="dark-toggle" id="teamModeToggleBtn" onclick="toggleTeamMode()">🌐 Team Mode: Off</button>
+                <button class="dark-toggle" id="teamModeToggleBtn" onclick="toggleTeamMode()">🌐 Switch Workspace</button>
                 <button class="dark-toggle" id="darkToggle" onclick="toggleDarkMode()">🌙 Dark</button>
                 <button class="dark-toggle" onclick="doLogout()">Logout</button>
                 <div class="date-stamp" id="statusStamp">RECORDS CURRENT</div>
@@ -50,9 +50,9 @@
         </div>
 
         <div id="teamModeBanner" class="team-mode-banner" style="display:none;">
-            🌐 <strong>Team Mode is on</strong> — you're viewing this device's separate Team table, not your personal
-            one. This is local to this browser; use Sync via Code or Save/Load Backup to move data elsewhere.
-        </div>
+    🌐 <strong>Team Workspace Active</strong> — you're viewing a shared PostgreSQL workspace.
+    Changes are available to authorized team members.
+</div>
 
         <div class="tab-bar">
             <button class="tab-btn active" id="tabLedgerBtn" onclick="showTab('ledger')">📒 Ledger</button>

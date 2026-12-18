@@ -2,6 +2,7 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const pool = require('../db');
+const requireAuth = require('../middleware/requireAuth');
 
 const router = express.Router();
 
@@ -233,6 +234,136 @@ router.post('/logout', (req, res) => {
             message: 'Logged out successfully.'
         });
     });
+});
+
+// CHANGE PASSWORD FOR AUTHENTICATED USER
+router.post('/change-password', requireAuth, async (req, res) => {
+    const currentPassword =
+        typeof req.body?.currentPassword === 'string'
+            ? req.body.currentPassword
+            : '';
+
+    const newPassword =
+        typeof req.body?.newPassword === 'string'
+            ? req.body.newPassword
+            : '';
+
+    if (!currentPassword || !newPassword) {
+        return res.status(400).json({
+            error: 'Current password and new password are required.'
+        });
+    }
+
+    const passwordBytes = Buffer.byteLength(newPassword, 'utf8');
+
+    if (newPassword.length < 12 || passwordBytes > 72) {
+        return res.status(400).json({
+            error: 'New password must be at least 12 characters and no more than 72 bytes.'
+        });
+    }
+
+    try {
+        // Retrieve the authenticated user's password hash.
+        const result = await pool.query(
+            `SELECT password_hash
+             FROM users
+             WHERE id = $1`,
+            [req.user.id]
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({
+                error: 'User account not found.'
+            });
+        }
+
+        // Verify the existing password.
+        const matches = await bcrypt.compare(
+            currentPassword,
+            result.rows[0].password_hash
+        );
+
+        if (!matches) {
+            return res.status(401).json({
+                error: 'Current password is incorrect.'
+            });
+        }
+
+        // Hash the new password.
+        const newHash = await bcrypt.hash(newPassword, 12);
+
+        // Update only the authenticated user's account.
+        await pool.query(
+            `UPDATE users
+             SET password_hash = $1
+             WHERE id = $2`,
+            [newHash, req.user.id]
+        );
+
+        return res.json({
+            status: 'success',
+            message: 'Password updated successfully.'
+        });
+
+    } catch (error) {
+        console.error('Password change failed:', error.message);
+
+        return res.status(500).json({
+            error: 'Could not update password.'
+        });
+    }
+});
+
+
+// VERIFY PASSWORD FOR AUTHENTICATED USER
+router.post('/verify-password', requireAuth, async (req, res) => {
+    const password = typeof req.body?.password === 'string'
+        ? req.body.password
+        : '';
+
+    if (!password) {
+        return res.status(400).json({
+            error: 'Password is required.'
+        });
+    }
+
+    try {
+        const result = await pool.query(
+            `SELECT password_hash
+             FROM users
+             WHERE id = $1`,
+            [req.user.id]
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({
+                error: 'User account not found.'
+            });
+        }
+
+        const matches = await bcrypt.compare(
+            password,
+            result.rows[0].password_hash
+        );
+
+        if (!matches) {
+            return res.status(401).json({
+                error: 'Incorrect password. Please try again.'
+            });
+        }
+
+        return res.json({
+            status: 'success',
+            message: 'Password verified successfully.'
+        });
+
+    } catch (error) {
+        console.error('Password verification failed:', error.message);
+
+        return res.status(500).json({
+            error: 'Could not verify password.'
+        });
+    }
 });
 
 module.exports = router;

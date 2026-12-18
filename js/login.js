@@ -18,7 +18,202 @@
     const EYE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7Z"/><circle cx="12" cy="12" r="3"/></svg>`;
     const EYE_OFF_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 7 11 7a17.6 17.6 0 0 1-3.06 3.94M6.6 6.6C3.7 8.4 1 12 1 12s4 7 11 7a10.1 10.1 0 0 0 5.4-1.6M1 1l22 22"/><path d="M14.12 14.12A3 3 0 1 1 9.88 9.88"/></svg>`;
 
+
+    // ---------- POSTGRESQL API COMMUNICATION ----------
+    async function apiRequest(url, options = {}) {
+        const hasBody = options.body !== undefined;
+
+        const response = await fetch(url, {
+            ...options,
+            credentials: 'same-origin',
+            headers: {
+                ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
+                ...(options.headers || {})
+            },
+            body: hasBody
+                ? JSON.stringify(options.body)
+                : undefined
+        });
+
+        const responseText = await response.text();
+
+        let data = {};
+
+        if (responseText) {
+            try {
+                data = JSON.parse(responseText);
+            } catch {
+                throw new Error('The server returned an invalid response.');
+            }
+        }
+
+        if (!response.ok) {
+            const error = new Error(
+                data.error || `Request failed (${response.status}).`
+            );
+
+            error.status = response.status;
+            error.data = data;
+
+            throw error;
+        }
+
+        return data;
+    }
+
+    // Shared API interface for the frontend.
+    window.AppAPI = {
+    request: apiRequest
+    };
+    // ---------- WORKSPACE RETRIEVAL ----------
+async function fetchAvailableWorkspaces() {
+    const result = await apiRequest('/api/workspaces');
+
+    if (!Array.isArray(result.workspaces)) {
+        throw new Error('Could not retrieve available workspaces.');
+    }
+
+    availableWorkspaces = result.workspaces;
+
+    return availableWorkspaces;
+}
+
+
+    // ---------- WORKSPACE SELECTION INTERFACE ----------
+    function renderWorkspacePicker() {
+        const area = document.getElementById('loginFormArea');
+        if (!area || !currentUser) return;
+
+        const choices = availableWorkspaces.map(workspace => {
+            const id = String(workspace.id);
+
+            if (!/^[1-9]\d*$/.test(id)) return '';
+
+            const type = workspace.workspace_type === 'team'
+                ? 'Team Workspace'
+                : 'Personal Workspace';
+
+            return `
+                <button
+                    type="button"
+                    class="login-submit-btn"
+                    style="width:100%;margin-bottom:10px;"
+                    onclick="selectWorkspace('${id}')">
+                    ${escapeHtml(workspace.name)}
+                    <span style="display:block;font-size:11px;opacity:.7;">
+                        ${type} · ${escapeHtml(workspace.role)}
+                    </span>
+                </button>
+            `;
+        }).join('');
+
+        area.innerHTML = `
+            <div class="login-form">
+                <div class="welcome-returning">
+                    Welcome, <strong>${escapeHtml(currentUser.username)}</strong>
+                </div>
+
+                <div class="login-hint">
+                    Select the workspace you want to access.
+                </div>
+
+                <div id="workspaceError"
+                     class="login-error"
+                     style="display:none;"
+                     role="alert"></div>
+
+                ${choices || '<p>No available workspaces were found.</p>'}
+            </div>
+        `;
+    }
+
+    window.selectWorkspace = async function (workspaceId) {
+        const workspace = availableWorkspaces.find(
+            item => String(item.id) === String(workspaceId)
+        );
+
+        const errorEl = document.getElementById('workspaceError');
+
+        if (!workspace) {
+            if (errorEl) {
+                errorEl.textContent = 'Invalid workspace selection.';
+                errorEl.style.display = 'block';
+            }
+            return;
+        }
+
+        try {
+            const buttons = document.querySelectorAll(
+                '#loginFormArea button'
+            );
+
+            buttons.forEach(button => button.disabled = true);
+
+            const result = await apiRequest(
+                `/api/workspaces/${encodeURIComponent(workspaceId)}/select`,
+                { method: 'POST' }
+            );
+
+            currentWorkspace = result.workspace;
+
+            await afterLoginSuccess(currentUser.username);
+
+        } catch (error) {
+            console.error('Workspace selection failed:', error);
+
+            if (errorEl) {
+                errorEl.textContent = error.message ||
+                    'Could not select this workspace.';
+                errorEl.style.display = 'block';
+            }
+
+            document.querySelectorAll(
+                '#loginFormArea button'
+            ).forEach(button => button.disabled = false);
+        }
+    };
+
+    // ---------- SERVER SESSION VERIFICATION ----------
+    async function restoreServerSession() {
+        try {
+            const result = await apiRequest('/api/auth/me');
+
+            currentUser = result.user;
+
+            await fetchAvailableWorkspaces();
+
+            try {
+                const active = await apiRequest('/api/workspaces/current');
+                currentWorkspace = active.workspace;
+            } catch (error) {
+                if (error.status === 400 || error.status === 401) {
+                    currentWorkspace = null;
+                } else {
+                    throw error;
+                }
+            }
+
+            return true;
+
+        } catch (error) {
+            if (error.status !== 401) {
+                console.error('Session restoration failed:', error);
+            }
+
+            currentUser = null;
+            currentWorkspace = null;
+            availableWorkspaces = [];
+
+            return false;
+        }
+    }
+
     let loginCreds = null;
+
+    // PostgreSQL authentication state
+    let currentUser = null;
+    let availableWorkspaces = [];
+    let currentWorkspace = null;
 
     function randomSalt() {
         if (window.crypto && crypto.getRandomValues) {
@@ -58,17 +253,39 @@
         return (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0') + 'fallback';
     }
 
-    async function loadLoginCreds() {
-        try {
-            const res = await loadWithRetry('stock_login');
-            const parsed = res ? JSON.parse(res.value) : null;
-            loginCreds = (parsed && typeof parsed === 'object' && parsed.username) ? parsed : null;
-        } catch (e) {
-            console.warn('Login state read failed, defaulting to setup screen', e);
-            loginCreds = null;
-        }
-        renderLoginForm();
+
+async function loadLoginCreds() {
+    loginCreds = null;
+
+    const authenticated = await restoreServerSession();
+
+    if (!authenticated) {
+        renderLoginForm('login');
+        return;
     }
+
+    if (currentWorkspace) {
+        try {
+            await afterLoginSuccess(currentUser.username);
+        } catch (error) {
+            console.error('Workspace restoration failed:', error);
+
+            renderWorkspacePicker();
+
+            const errorEl = document.getElementById('workspaceError');
+
+            if (errorEl) {
+                errorEl.textContent = error.message ||
+                    'Could not load the selected workspace.';
+                errorEl.style.display = 'block';
+            }
+        }
+
+        return;
+    }
+
+    renderWorkspacePicker();
+}
 
     // ---------- LOGIN UX HELPERS ----------
     // Small, reusable helpers behind the friendlier login form: a show/hide toggle for
@@ -148,144 +365,319 @@
         btn.innerHTML = busy ? busyLabel : `${idleLabel} ${arrow}`;
     }
 
-    function renderLoginForm() {
+
+    let authMode = 'login';
+
+    function renderLoginForm(mode = authMode) {
         const area = document.getElementById('loginFormArea');
         if (!area) return;
-        if (!loginCreds) {
+
+        authMode = mode;
+
+        if (mode === 'register') {
             area.innerHTML = `
-          <div class="login-form">
-            <label class="login-label" for="loginSetupUser">Choose a username</label>
-            <input class="login-input" type="text" id="loginSetupUser" placeholder="e.g. your name" autocomplete="off"
-              oninput="clearLoginError(this)"
-              onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('loginSetupPass').focus();}">
-            ${pwdFieldHTML('loginSetupPass', 'Choose a password', 'Anything you\u2019ll remember', 'new-password',
-                "onkeydown=\"if(event.key==='Enter'){event.preventDefault();document.getElementById('loginSetupPassConfirm').focus();}\"")}
-            <div class="login-hint">At least 4 characters — pick something you won't forget, since there's no email to reset it with.</div>
-            ${pwdFieldHTML('loginSetupPassConfirm', 'Confirm password', 'Type it again', 'new-password',
-                "onkeydown=\"if(event.key==='Enter'){event.preventDefault();createLogin();}\"")}
-            <div id="loginError" class="login-error" style="display:none;" aria-live="assertive"></div>
-            <button class="login-submit-btn" id="loginSubmitBtn" onclick="createLogin()">
-              Create Login &amp; Enter
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-            </button>
-          </div>
-        `;
-            setTimeout(() => { const u = document.getElementById('loginSetupUser'); if (u) u.focus(); }, 0);
+                <div class="login-form">
+                    <label class="login-label" for="loginSetupUser">Choose a username</label>
+                    <input class="login-input" type="text"
+                        id="loginSetupUser"
+                        placeholder="3–30 letters, numbers or underscores"
+                        autocomplete="username"
+                        oninput="clearLoginError(this)">
+
+                    <label class="login-label" for="loginAccountType">Account type</label>
+                    <select class="login-input" id="loginAccountType"
+                        onchange="toggleTeamRegistrationFields()">
+                        <option value="individual">Individual account</option>
+                        <option value="team">Team account</option>
+                    </select>
+
+                    <div id="teamNameField" style="display:none;">
+                        <label class="login-label" for="loginTeamName">Team name</label>
+                        <input class="login-input" type="text"
+                            id="loginTeamName"
+                            placeholder="Enter your team name">
+                    </div>
+
+                    ${pwdFieldHTML(
+                        'loginSetupPass',
+                        'Choose a password',
+                        'At least 12 characters',
+                        'new-password',
+                        ''
+                    )}
+
+                    ${pwdFieldHTML(
+                        'loginSetupPassConfirm',
+                        'Confirm password',
+                        'Enter your password again',
+                        'new-password',
+                        "onkeydown=\"if(event.key==='Enter'){event.preventDefault();createLogin();}\""
+                    )}
+
+                    <div class="login-hint">
+                        Use at least 12 characters. Keep your password private.
+                    </div>
+
+                    <div id="loginError" class="login-error"
+                        style="display:none;" role="alert"></div>
+
+                    <button class="login-submit-btn" id="loginSubmitBtn"
+                        onclick="createLogin()">
+                        Create Account
+                    </button>
+
+                    <button class="login-link-btn"
+                        onclick="renderLoginForm('login')">
+                        Already have an account? Sign in
+                    </button>
+                </div>
+            `;
+
         } else {
             area.innerHTML = `
-          <div class="login-form">
-            <div class="welcome-returning">Welcome back, <strong>${escapeHtml(loginCreds.username)}</strong></div>
-            ${pwdFieldHTML('loginPass', 'Password', 'Enter your password', 'current-password',
-                "onkeydown=\"if(event.key==='Enter'){event.preventDefault();attemptLogin();}\"")}
-            <div id="loginError" class="login-error" style="display:none;" aria-live="assertive"></div>
-            <button class="login-submit-btn" id="loginSubmitBtn" onclick="attemptLogin()">
-              Sign In
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-            </button>
-            <button class="login-link-btn" onclick="showResetConfirm()">Not you, or forgot your password? Reset login</button>
-          </div>
-        `;
-            setTimeout(() => { const p = document.getElementById('loginPass'); if (p) p.focus(); }, 0);
+                <div class="login-form">
+                    <label class="login-label" for="loginUsername">Username</label>
+                    <input class="login-input" type="text"
+                        id="loginUsername"
+                        placeholder="Enter your username"
+                        autocomplete="username"
+                        oninput="clearLoginError(this)">
+
+                    ${pwdFieldHTML(
+                        'loginPass',
+                        'Password',
+                        'Enter your password',
+                        'current-password',
+                        "onkeydown=\"if(event.key==='Enter'){event.preventDefault();attemptLogin();}\""
+                    )}
+
+                    <div id="loginError" class="login-error"
+                        style="display:none;" role="alert"></div>
+
+                    <button class="login-submit-btn" id="loginSubmitBtn"
+                        onclick="attemptLogin()">
+                        Sign In
+                    </button>
+
+                    <button class="login-link-btn"
+                        onclick="renderLoginForm('register')">
+                        Don't have an account? Create one
+                    </button>
+                </div>
+            `;
         }
     }
 
-    window.createLogin = async function () {
-        const userEl = document.getElementById('loginSetupUser');
-        const passEl = document.getElementById('loginSetupPass');
-        const confirmEl = document.getElementById('loginSetupPassConfirm');
-        const btn = document.getElementById('loginSubmitBtn');
-        const username = (userEl.value || '').trim();
-        const password = passEl.value || '';
-        const confirmPassword = confirmEl.value || '';
+    window.toggleTeamRegistrationFields = function () {
+        const type = document.getElementById('loginAccountType')?.value;
+        const field = document.getElementById('teamNameField');
 
-        if (!username) {
-            showLoginFormError('Please choose a username.', ['loginSetupUser']);
-            userEl.focus();
-            return;
-        }
-        if (password.length < 4) {
-            showLoginFormError('Please choose a password with at least 4 characters.', ['loginSetupPass']);
-            passEl.focus();
-            return;
-        }
-        if (password !== confirmPassword) {
-            showLoginFormError("Those passwords don't match — please re-enter them.", ['loginSetupPass', 'loginSetupPassConfirm']);
-            confirmEl.value = '';
-            confirmEl.focus();
-            return;
-        }
-
-        setSubmitBusy(btn, true, 'Creating your login…', 'Create Login &amp; Enter');
-        try {
-            const salt = randomSalt();
-            const passwordHash = await hashPassword(password, salt);
-            const newCreds = { username, passwordHash, salt };
-            const ok = await saveWithRetry('stock_login', JSON.stringify(newCreds));
-            if (!ok) {
-                showLoginFormError("Couldn't save your login right now — please try again.", []);
-                setSubmitBusy(btn, false, '', 'Create Login &amp; Enter');
-                return;
-            }
-            loginCreds = newCreds;
-            afterLoginSuccess(username);
-        } catch (e) {
-            console.error('Login creation failed', e);
-            showLoginFormError('Something went wrong creating your login — please try again.', []);
-            setSubmitBusy(btn, false, '', 'Create Login &amp; Enter');
+        if (field) {
+            field.style.display = type === 'team' ? 'block' : 'none';
         }
     };
 
-    window.attemptLogin = async function () {
-        const passEl = document.getElementById('loginPass');
-        const btn = document.getElementById('loginSubmitBtn');
-        const entered = passEl.value || '';
 
-        if (!entered) {
-            showLoginFormError('Please enter your password.', ['loginPass']);
-            passEl.focus();
-            return;
-        }
-        if (!loginCreds) {
-            showLoginFormError('Incorrect password. Please try again.', ['loginPass']);
-            passEl.value = '';
-            passEl.focus();
-            return;
-        }
+window.createLogin = async function () {
+    const userEl = document.getElementById('loginSetupUser');
+    const passEl = document.getElementById('loginSetupPass');
+    const confirmEl = document.getElementById('loginSetupPassConfirm');
+    const typeEl = document.getElementById('loginAccountType');
+    const teamEl = document.getElementById('loginTeamName');
+    const btn = document.getElementById('loginSubmitBtn');
 
-        setSubmitBusy(btn, true, 'Signing in…', 'Sign In');
-        try {
-            const enteredHash = await hashPassword(entered, loginCreds.salt);
-            if (enteredHash !== loginCreds.passwordHash) {
-                showLoginFormError('Incorrect password. Please try again.', ['loginPass']);
-                passEl.value = '';
-                passEl.focus();
-                setSubmitBusy(btn, false, '', 'Sign In');
-                return;
+    const username = (userEl.value || '').trim().toLowerCase();
+    const password = passEl.value || '';
+    const confirmPassword = confirmEl.value || '';
+    const accountType = typeEl.value;
+    const teamName = teamEl?.value.trim() || '';
+
+    if (!/^[a-z0-9_]{3,30}$/.test(username)) {
+        showLoginFormError(
+            'Username must contain 3–30 letters, numbers or underscores.',
+            ['loginSetupUser']
+        );
+        userEl.focus();
+        return;
+    }
+
+    if (
+        password.length < 12 ||
+        new TextEncoder().encode(password).length > 72
+    ) {
+        showLoginFormError(
+            'Password must be at least 12 characters and no more than 72 bytes.',
+            ['loginSetupPass']
+        );
+        passEl.focus();
+        return;
+    }
+
+    if (password !== confirmPassword) {
+        showLoginFormError(
+            'Your passwords do not match.',
+            ['loginSetupPass', 'loginSetupPassConfirm']
+        );
+        confirmEl.value = '';
+        confirmEl.focus();
+        return;
+    }
+
+    if (accountType === 'team' &&
+        (teamName.length < 2 || teamName.length > 100)) {
+        showLoginFormError(
+            'Team name must contain 2–100 characters.',
+            ['loginTeamName']
+        );
+        teamEl.focus();
+        return;
+    }
+
+    setSubmitBusy(btn, true, 'Creating account…', 'Create Account');
+
+    try {
+        const result = await apiRequest('/api/auth/register', {
+            method: 'POST',
+            body: {
+                username,
+                password,
+                accountType,
+                ...(accountType === 'team' ? { teamName } : {})
             }
-            afterLoginSuccess(loginCreds.username);
-        } catch (e) {
-            console.error('Login attempt failed', e);
-            showLoginFormError('Something went wrong signing in — please try again.', []);
-            setSubmitBusy(btn, false, '', 'Sign In');
-        }
-    };
+        });
 
-    function afterLoginSuccess(username) {
-        // Nice-to-have: prefill the bartender name if it hasn't been set yet. This is
-        // ledger data, so inventory.js owns the actual logic — login.js just hands off
-        // the username once it knows who successfully logged in.
-        window.AppInventory.prefillBartenderIfEmpty(username);
+        currentUser = result.user;
+
+        await fetchAvailableWorkspaces();
+
+        if (availableWorkspaces.length === 0) {
+            throw new Error('No workspace was found for this account.');
+        }
+
+        renderWorkspacePicker();
+
+    } catch (error) {
+        console.error('Account registration failed:', error);
+
+        showLoginFormError(
+            error.message || 'Account creation failed. Please try again.',
+            []
+        );
+
+        setSubmitBusy(btn, false, '', 'Create Account');
+    }
+};
+
+
+window.attemptLogin = async function () {
+    const userEl = document.getElementById('loginUsername');
+    const passEl = document.getElementById('loginPass');
+    const btn = document.getElementById('loginSubmitBtn');
+
+    const username = (userEl.value || '').trim().toLowerCase();
+    const password = passEl.value || '';
+
+    if (!username) {
+        showLoginFormError('Please enter your username.', ['loginUsername']);
+        userEl.focus();
+        return;
+    }
+
+    if (!password) {
+        showLoginFormError('Please enter your password.', ['loginPass']);
+        passEl.focus();
+        return;
+    }
+
+    setSubmitBusy(btn, true, 'Signing in…', 'Sign In');
+
+    try {
+        const result = await apiRequest('/api/auth/login', {
+            method: 'POST',
+            body: {
+                username,
+                password
+            }
+        });
+
+        currentUser = result.user;
+
+        await fetchAvailableWorkspaces();
+
+        if (availableWorkspaces.length === 0) {
+            throw new Error('No available workspace was found.');
+        }
+
+        passEl.value = '';
+
+        renderWorkspacePicker();
+
+    } catch (error) {
+        console.error('Login failed:', error);
+
+        showLoginFormError(
+            error.message || 'Sign-in failed. Please try again.',
+            []
+        );
+
+        passEl.value = '';
+        setSubmitBusy(btn, false, '', 'Sign In');
+    }
+};
+
+
+async function afterLoginSuccess(username) {
+    if (!currentWorkspace) {
+        renderWorkspacePicker();
+        return;
+    }
+
+    const navUserEl = document.getElementById('navUser');
+
+    if (navUserEl) {
+        navUserEl.innerHTML =
+            `Logged in as <strong>${escapeHtml(username)}</strong>`;
+    }
+
+    // Load data from the authorized PostgreSQL workspace.
+    await window.AppInventory.activateWorkspace(currentWorkspace);
+
+    // Prefill bartender only after metadata has loaded.
+    window.AppInventory.prefillBartenderIfEmpty(username);
+
+    // Open the application after successful data loading.
+    enterSystem();
+}
+
+    window.doLogout = async function () {
+    if (!confirm("Log out of your account?")) return;
+
+    try {
+        await apiRequest('/api/auth/logout', {
+            method: 'POST'
+        });
+
+        currentUser = null;
+        currentWorkspace = null;
+        availableWorkspaces = [];
+        loginCreds = null;
+
+        const app = document.getElementById('app');
+        const welcome = document.getElementById('welcomeScreen');
+
+        if (app) app.style.display = 'none';
+        if (welcome) welcome.classList.remove('hidden');
+
         const navUserEl = document.getElementById('navUser');
-        if (navUserEl) navUserEl.innerHTML = `Logged in as <strong>${escapeHtml(username)}</strong>`;
-        enterSystem();
-    }
+        if (navUserEl) navUserEl.textContent = '';
 
-    window.doLogout = function () {
-        if (!confirm("Log out? You'll need to enter the password again to get back in.")) return;
-        document.getElementById('app').style.display = 'none';
-        document.getElementById('welcomeScreen').classList.remove('hidden');
-        renderLoginForm();
-    };
+        renderLoginForm('login');
+
+    } catch (error) {
+        console.error('Logout failed:', error);
+        alert('Could not log out. Please try again.');
+    }
+};
 
     window.showResetConfirm = function () {
         if (!confirm('Reset the login for this file? Anyone who opens it afterward will be able to set new credentials — only do this if you forgot yours.')) return;
@@ -366,43 +758,83 @@
         if (errEl) errEl.style.display = 'none';
     };
 
-    window.submitFixedGate = async function () {
-        const passEl = document.getElementById('fixedGatePass');
-        const errEl = document.getElementById('fixedGateError');
-        const btn = document.getElementById('fixedGateSubmitBtn');
-        const entered = passEl.value || '';
-        if (!entered) {
-            errEl.textContent = 'Please enter your password.';
-            errEl.style.display = 'block';
-            passEl.focus();
+
+window.submitFixedGate = async function () {
+    const passEl = document.getElementById('fixedGatePass');
+    const errEl = document.getElementById('fixedGateError');
+    const btn = document.getElementById('fixedGateSubmitBtn');
+
+    const password = passEl.value || '';
+
+    if (!password) {
+        errEl.textContent = 'Please enter your password.';
+        errEl.style.display = 'block';
+        passEl.focus();
+        return;
+    }
+
+    btn.disabled = true;
+
+    try {
+        await apiRequest('/api/auth/verify-password', {
+            method: 'POST',
+            body: { password }
+        });
+
+        passEl.value = '';
+
+        closeFixedGate();
+
+        await window.AppInventory.openFixedEditor();
+
+    } catch (error) {
+        console.error('Fixed password verification failed:', error);
+
+        errEl.textContent = error.message ||
+            'Could not verify your password. Please try again.';
+
+        errEl.style.display = 'block';
+
+        passEl.value = '';
+        passEl.focus();
+
+    } finally {
+        btn.disabled = false;
+    }
+};
+
+    // Allow the inventory application to request a workspace switch.
+    async function showWorkspacePicker() {
+        if (!currentUser) {
+            renderLoginForm('login');
             return;
         }
-        if (!loginCreds) {
-            errEl.textContent = 'No login is set up on this device yet.';
-            errEl.style.display = 'block';
-            return;
-        }
-        btn.disabled = true;
+
         try {
-            const hash = await hashPassword(entered, loginCreds.salt);
-            if (hash !== loginCreds.passwordHash) {
-                errEl.textContent = 'Incorrect password. Please try again.';
-                errEl.style.display = 'block';
-                passEl.value = '';
-                passEl.focus();
-                return;
-            }
-            closeFixedGate();
-            await window.AppInventory.openFixedEditor();
-        } catch (e) {
-            console.error('Fixed gate check failed', e);
-            errEl.textContent = 'Something went wrong checking your password — please try again.';
-            errEl.style.display = 'block';
-        } finally {
-            btn.disabled = false;
+            await fetchAvailableWorkspaces();
+
+            const app = document.getElementById('app');
+            const welcome = document.getElementById('welcomeScreen');
+
+            if (app) app.style.display = 'none';
+            if (welcome) welcome.classList.remove('hidden');
+
+            renderWorkspacePicker();
+
+        } catch (error) {
+            console.error('Could not open workspace selector:', error);
+
+            alert(
+                error.message ||
+                'Could not retrieve your available workspaces.'
+            );
         }
-    };
+    }
 
+    window.renderLoginForm = renderLoginForm;
 
-    window.AppLogin = { loadLoginCreds };
+    window.AppLogin = {
+    loadLoginCreds,
+    showWorkspacePicker
+};
 })();

@@ -8,6 +8,7 @@ const pool = require('./db');
 const authRoutes = require('./routes/auth');
 const teamsRoutes = require('./routes/teams');
 const workspacesRoutes = require('./routes/workspaces');
+const inventoryRoutes = require('./routes/inventory');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
@@ -29,7 +30,7 @@ if (process.env.NODE_ENV === 'production') {
 }
 
 // Middleware
-app.use(express.json());
+app.use(express.json({ limit: '25mb' }));
 
 // Session configuration
 app.use(session({
@@ -54,6 +55,9 @@ app.use('/api/teams', teamsRoutes);
 
 // Workspace management routes
 app.use('/api/workspaces', workspacesRoutes);
+
+// Inventory management routes
+app.use('/api/inventory', inventoryRoutes);
 
 // Serve frontend
 app.get('/', (req, res) => {
