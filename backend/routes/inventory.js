@@ -703,10 +703,24 @@ function normalizeHistoryEntry(entry, index) {
         return number;
     }
 
+    const businessDate = entry.businessDate ?? null;
+
+    if (
+        businessDate !== null &&
+        (
+            typeof businessDate !== 'string' ||
+            !/^\d{4}-\d{2}-\d{2}$/.test(businessDate) ||
+            Number.isNaN(Date.parse(businessDate))
+        )
+    ) {
+        throw new Error(`Invalid business date at position ${index + 1}.`);
+    }
+
     return {
         rowId: entry.rowId || null,
         brand: entry.brand,
         recordedAt,
+        businessDate,
         opening: numericField(entry.opening, 'opening stock'),
         newStock: numericField(entry.newStock, 'new stock'),
         sales: numericField(entry.sales, 'sales'),
@@ -724,6 +738,7 @@ router.get('/history', async (req, res) => {
                 row_id AS "rowId",
                 brand,
                 recorded_at AS date,
+                TO_CHAR(business_date, 'YYYY-MM-DD') AS "businessDate",
                 opening,
                 new_stock AS "newStock",
                 sales,
@@ -808,6 +823,7 @@ router.put('/history', async (req, res) => {
                     row_id,
                     brand,
                     recorded_at,
+                    business_date,
                     opening,
                     new_stock,
                     sales,
@@ -815,12 +831,13 @@ router.put('/history', async (req, res) => {
                     price,
                     totals
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
                 [
                     req.workspace.id,
                     entry.rowId,
                     entry.brand,
                     entry.recordedAt,
+                    entry.businessDate,
                     entry.opening,
                     entry.newStock,
                     entry.sales,
@@ -965,19 +982,15 @@ router.put('/archives', async (req, res) => {
                 throw new Error(`Invalid archived rows at position ${i + 1}.`);
             }
 
-            for (const row of archive.rows) {
-                if (
-                    !row ||
-                    typeof row !== 'object' ||
-                    Array.isArray(row) ||
-                    typeof row.id !== 'string' ||
-                    row.id.length > 50 ||
-                    typeof row.brand !== 'string' ||
-                    row.brand.length > 150
-                ) {
-                    throw new Error(`Invalid inventory row in archive ${archive.date}.`);
+            const archivedRows = archive.rows.map(row => {
+                try {
+                    return normalizeRow(row);
+                } catch (error) {
+                    throw new Error(
+                        `Invalid inventory row in archive ${archive.date}: ${error.message}`
+                    );
                 }
-            }
+            });
 
             if (
                 typeof archive.closedAt !== 'string' ||
@@ -989,7 +1002,7 @@ router.put('/archives', async (req, res) => {
             archives.push({
                 date: archive.date,
                 bartender: archive.bartender,
-                rows: archive.rows,
+                rows: archivedRows,
                 closedAt: new Date(archive.closedAt)
             });
         }
@@ -1189,6 +1202,7 @@ router.post('/close-day', async (req, res) => {
                     row_id,
                     brand,
                     recorded_at,
+                    business_date,
                     opening,
                     new_stock,
                     sales,
@@ -1196,12 +1210,13 @@ router.post('/close-day', async (req, res) => {
                     price,
                     totals
                  )
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
                 [
                     req.workspace.id,
                     row.id,
                     row.brand,
                     closedAt,
+                    meta.date,
                     row.opening,
                     row.newStock,
                     row.sales,
@@ -1339,6 +1354,7 @@ router.get('/backup', async (req, res) => {
                 row_id AS "rowId",
                 brand,
                 recorded_at AS date,
+                TO_CHAR(business_date, 'YYYY-MM-DD') AS "businessDate",
                 opening,
                 new_stock AS "newStock",
                 sales,
@@ -1603,22 +1619,15 @@ router.post('/restore', async (req, res) => {
                 throw new Error(`Invalid archived rows for ${archive.date}.`);
             }
 
-            for (const row of archive.rows) {
-                if (
-                    !row ||
-                    typeof row !== 'object' ||
-                    Array.isArray(row) ||
-                    typeof row.id !== 'string' ||
-                    !row.id ||
-                    row.id.length > 50 ||
-                    typeof row.brand !== 'string' ||
-                    row.brand.length > 150
-                ) {
+            const archivedRows = archive.rows.map(row => {
+                try {
+                    return normalizeRow(row);
+                } catch (error) {
                     throw new Error(
-                        `Invalid inventory row in archive ${archive.date}.`
+                        `Invalid inventory row in archive ${archive.date}: ${error.message}`
                     );
                 }
-            }
+            });
 
             if (
                 typeof archive.closedAt !== 'string' ||
@@ -1630,7 +1639,7 @@ router.post('/restore', async (req, res) => {
             archives.push({
                 date: archive.date,
                 bartender: archive.bartender,
-                rows: archive.rows,
+                rows: archivedRows,
                 closedAt: new Date(archive.closedAt)
             });
         }
@@ -1678,8 +1687,10 @@ router.post('/restore', async (req, res) => {
             [workspaceId]
         );
 
-        // Restore inventory rows.
+                // Restore inventory rows with globally unique IDs.
         for (const row of rows) {
+            const restoredId = `r_${crypto.randomBytes(12).toString('hex')}`;
+
             await client.query(
                 `INSERT INTO inventory_rows (
                     id, workspace_id, brand, opening,
@@ -1687,7 +1698,7 @@ router.post('/restore', async (req, res) => {
                 )
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
                 [
-                    row.id,
+                    restoredId,
                     workspaceId,
                     row.brand,
                     row.opening,
@@ -1731,14 +1742,15 @@ router.post('/restore', async (req, res) => {
             await client.query(
                 `INSERT INTO sales_history (
                     workspace_id, row_id, brand, recorded_at,
-                    opening, new_stock, sales, closing, price, totals
+                    business_date, opening, new_stock, sales, closing, price, totals
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
                 [
                     workspaceId,
                     entry.rowId,
                     entry.brand,
                     entry.recordedAt,
+                    entry.businessDate,
                     entry.opening,
                     entry.newStock,
                     entry.sales,

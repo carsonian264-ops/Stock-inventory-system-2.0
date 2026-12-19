@@ -33,14 +33,17 @@
 
 
     let metaLoaded = false;
+    let metaLoadOK = false;
 
     async function loadMeta() {
+        metaLoadOK = false;
         try {
             const res = await loadWithRetry('stock_meta', teamMode);
             const parsed = res ? JSON.parse(res.value) : null;
             meta = (parsed && typeof parsed === 'object')
                 ? { bartender: parsed.bartender || '', date: parsed.date || '' }
                 : { bartender: '', date: '' };
+            metaLoadOK = true;
         } catch (e) {
             meta = { bartender: '', date: '' };
         }
@@ -51,7 +54,7 @@
         const dateEl = document.getElementById('ledgerDate');
         if (nameEl) nameEl.value = meta.bartender;
         if (dateEl) dateEl.value = meta.date;
-        metaLoaded = true;
+        metaLoaded = metaLoadOK;
     }
 
     async function saveMeta() {
@@ -102,21 +105,28 @@
     // preserving today's Opening/New/Sales numbers for any brand that still exists,
     // and never silently destroying activity on a brand that gets removed.
     let fixedConfig = []; // [{ brand, price }], one entry per column, left-to-right order preserved
+    let fixedConfigLoaded = false;
 
     async function loadFixedConfig() {
+        fixedConfigLoaded = false;
+
         try {
             const res = await loadWithRetry('stock_fixed', teamMode);
             const parsed = res ? JSON.parse(res.value) : null;
             fixedConfig = Array.isArray(parsed) ? parsed : [];
+            fixedConfigLoaded = true;
         } catch (e) {
-            console.warn('Fixed config load failed — starting from an empty configuration', e);
+            console.warn('Fixed config load failed — configuration is unavailable', e);
             fixedConfig = [];
         }
     }
 
-
     async function openFixedEditor() {
         await loadFixedConfig();
+                if (!fixedConfigLoaded) {
+            alert('Could not load Fixed configuration from the database. Please try again.');
+            return;
+        }
         if (!fixedConfig || fixedConfig.length === 0) {
             fixedConfig = Array.from({ length: 4 }, () => ({ brand: '', price: '' }));
         }
@@ -650,12 +660,28 @@ window.saveFixedConfig = async function () {
 
     // ---------- POSTGRESQL ATOMIC DAY CLOSING ----------
 
+    let dayClosingInProgress = false;
+
     window.closeAllDays = async function () {
+        if (dayClosingInProgress) {
+            flashStatus('DAY CLOSING ALREADY IN PROGRESS');
+            return;
+        }
+
         if (rows.length === 0) return;
 
         if (!activeWorkspace) {
             flashStatus('NO ACTIVE WORKSPACE', true);
             return;
+        }
+
+        dayClosingInProgress = true;
+
+        const closeButton = document.getElementById('closeDayButton');
+
+        if (closeButton) {
+            closeButton.disabled = true;
+            closeButton.textContent = 'Closing Day…';
         }
 
         try {
@@ -722,6 +748,13 @@ window.saveFixedConfig = async function () {
 
             flashStatus('DAY NOT CLOSED — ' + message, true);
             alert(message);
+        } finally {
+            dayClosingInProgress = false;
+
+            if (closeButton) {
+                closeButton.disabled = false;
+                closeButton.textContent = 'Close Day & Carry Forward';
+            }
         }
     };
 
@@ -981,16 +1014,58 @@ window.saveFixedConfig = async function () {
         document.getElementById('ledgerPrintArea').innerHTML = '';
     });
 
+
     // ---------- BACKUP / RESTORE ----------
+
     window.saveBackup = async function () {
-        const { ok, data: hist } = await getHistory();
-        if (!ok) {
-            alert("Couldn't read your history right now, so a backup wasn't created — a backup missing your history would look complete but wouldn't be. Please try again in a moment.");
-            return;
+        try {
+            const result = await window.AppAPI.request(
+                '/api/inventory/backup'
+            );
+
+            if (!result || result.status !== 'success' || !result.backup) {
+                throw new Error('The server did not return a complete backup.');
+            }
+
+            const backup = result.backup;
+
+            const required = [
+                'rows',
+                'fixedConfig',
+                'history',
+                'archives'
+            ];
+
+            for (const key of required) {
+                if (!Array.isArray(backup[key])) {
+                    throw new Error(`Backup is missing ${key}.`);
+                }
+            }
+
+            if (!backup.metadata || typeof backup.metadata !== 'object') {
+                throw new Error('Backup is missing workspace metadata.');
+            }
+
+            const filename =
+                'stock_ledger_backup_' +
+                new Date().toISOString().slice(0, 10) +
+                '.json';
+
+            downloadBlob(
+                JSON.stringify(backup, null, 2),
+                'application/json',
+                filename
+            );
+
+            flashStatus('COMPLETE BACKUP DOWNLOADED');
+
+        } catch (error) {
+            console.error('Backup failed:', error);
+            alert(
+                'Backup failed: ' +
+                (error.message || 'Could not retrieve workspace backup.')
+            );
         }
-        await loadFixedConfig();
-        const payload = { exportedAt: new Date().toISOString(), rows, history: hist, fixedConfig };
-        downloadBlob(JSON.stringify(payload, null, 2), 'application/json', 'stock_ledger_backup_' + new Date().toISOString().slice(0, 10) + '.json');
     };
 
     window.triggerLoadBackup = function () {
@@ -1000,52 +1075,114 @@ window.saveFixedConfig = async function () {
     window.handleBackupFile = function (evt) {
         const file = evt.target.files[0];
         if (!file) return;
+
         const reader = new FileReader();
+
         reader.onload = function (e) {
             try {
                 const parsed = JSON.parse(e.target.result);
-                if (!parsed || !Array.isArray(parsed.rows)) {
-                    alert("This file doesn't look like a valid stock ledger backup.");
+
+                const valid =
+                    parsed &&
+                    parsed.version === 1 &&
+                    Array.isArray(parsed.rows) &&
+                    Array.isArray(parsed.fixedConfig) &&
+                    Array.isArray(parsed.history) &&
+                    Array.isArray(parsed.archives) &&
+                    parsed.metadata &&
+                    typeof parsed.metadata === 'object';
+
+                if (!valid) {
+                    alert(
+                        'This is not a complete supported workspace backup.'
+                    );
                     return;
                 }
+
                 pendingRestoreData = parsed;
-                document.getElementById('restoreConfirmModal').classList.add('show');
-            } catch (err) {
-                alert("Could not read that file — make sure it's a valid backup .json file.");
+
+                document
+                    .getElementById('restoreConfirmModal')
+                    .classList.add('show');
+
+            } catch (error) {
+                alert(
+                    'Could not read this file. Please select a valid backup JSON file.'
+                );
             }
         };
+
         reader.readAsText(file);
         evt.target.value = '';
     };
 
     window.cancelRestore = function () {
         pendingRestoreData = null;
-        document.getElementById('restoreConfirmModal').classList.remove('show');
+        document
+            .getElementById('restoreConfirmModal')
+            .classList.remove('show');
     };
 
     window.confirmRestore = async function () {
+                let restoreCommitted = false;
         if (!pendingRestoreData) return;
-        rows = pendingRestoreData.rows;
-        const hist = Array.isArray(pendingRestoreData.history) ? pendingRestoreData.history : [];
-        const restoredFixed = Array.isArray(pendingRestoreData.fixedConfig) ? pendingRestoreData.fixedConfig : null;
-        const rowsOk = await saveWithRetry('stock_rows', JSON.stringify(rows), teamMode);
-        const histOk = await saveWithRetry('stock_history', JSON.stringify(hist), teamMode);
-        let fixedOk = true;
-        if (restoredFixed) {
-            fixedConfig = restoredFixed;
-            fixedOk = await saveWithRetry('stock_fixed', JSON.stringify(fixedConfig), teamMode);
-        }
-        if (rowsOk) { failedSaveKeys.delete('stock_rows'); } else { failedSaveKeys.add('stock_rows'); }
-        if (histOk) { failedSaveKeys.delete('stock_history'); } else { failedSaveKeys.add('stock_history'); }
-        if (restoredFixed) { if (fixedOk) { failedSaveKeys.delete('stock_fixed'); } else { failedSaveKeys.add('stock_fixed'); } }
-        updateSaveBanner();
-        pendingRestoreData = null;
-        document.getElementById('restoreConfirmModal').classList.remove('show');
-        render();
-        if (rowsOk && histOk && fixedOk) {
-            flashStatus('BACKUP RESTORED');
-        } else {
-            flashStatus('RESTORE INCOMPLETE — SEE BANNER', true);
+
+        const confirmedBackup = pendingRestoreData;
+
+        try {
+            const result = await window.AppAPI.request(
+                '/api/inventory/restore',
+                {
+                    method: 'POST',
+                    body: { backup: confirmedBackup }
+                }
+            );
+
+           if (
+                !result ||
+                result.status !== 'success' ||
+                !result.counts ||
+                !Number.isInteger(result.counts.rows) ||
+                !Number.isInteger(result.counts.fixedConfig) ||
+                !Number.isInteger(result.counts.history) ||
+                !Number.isInteger(result.counts.archives) ||
+                Object.values(result.counts).some(count => count < 0)
+            ) {
+                throw new Error('The server returned an invalid restore confirmation.');
+            }
+
+             restoreCommitted = true;
+
+            pendingRestoreData = null;
+
+            document
+                .getElementById('restoreConfirmModal')
+                .classList.remove('show');
+
+            await loadRows();
+            await loadMeta();
+            await loadFixedConfig();
+
+            render();
+
+            flashStatus('COMPLETE BACKUP RESTORED');
+
+            alert(
+                'Workspace restored successfully.\n\n' +
+                `Inventory rows: ${result.counts.rows}\n` +
+                `Fixed configuration: ${result.counts.fixedConfig}\n` +
+                `History records: ${result.counts.history}\n` +
+                `Daily archives: ${result.counts.archives}`
+            );
+
+        } catch (error) {
+            console.error('Restore failed:', error);
+
+            alert(
+                restoreCommitted
+                    ? 'Database restore succeeded, but the screen could not reload all data. Please refresh the application before continuing.'
+                    : 'Restore failed: ' + (error.message || 'The workspace could not be restored.')
+            );
         }
     };
 
@@ -1068,6 +1205,10 @@ window.saveFixedConfig = async function () {
 
     window.copySyncCode = async function () {
         await loadFixedConfig();
+                if (!fixedConfigLoaded) {
+            flashStatus('SYNC CODE NOT GENERATED — DATABASE CONFIGURATION UNAVAILABLE', true);
+            return;
+        }
         const payload = { rows, meta, fixedConfig };
         const code = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
         const outputEl = document.getElementById('syncCodeOutput');
@@ -1241,7 +1382,7 @@ window.saveFixedConfig = async function () {
     // Called by login.js right after a successful login, so the ledger's bartender
     // field can be pre-filled without login.js having to touch `meta` directly.
     function prefillBartenderIfEmpty(username) {
-        if (metaLoaded && (!meta.bartender || !meta.bartender.trim())) {
+        if (metaLoaded && metaLoadOK && (!meta.bartender || !meta.bartender.trim())) {
             meta.bartender = username;
             const nameEl = document.getElementById('bartenderName');
             if (nameEl) nameEl.value = username;

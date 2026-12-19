@@ -157,6 +157,7 @@ CREATE TABLE IF NOT EXISTS sales_history (
     brand VARCHAR(150) NOT NULL DEFAULT '',
 
     recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    business_date DATE,
 
     opening NUMERIC(12, 2) NOT NULL DEFAULT 0,
     new_stock NUMERIC(12, 2) NOT NULL DEFAULT 0,
@@ -172,6 +173,9 @@ ON sales_history(workspace_id);
 
 CREATE INDEX IF NOT EXISTS sales_history_recorded_at_idx
 ON sales_history(workspace_id, recorded_at);
+
+CREATE INDEX IF NOT EXISTS sales_history_business_date_idx
+ON sales_history(workspace_id, business_date);
 -- ==========================================
 -- 9. DAILY ARCHIVES
 -- Stores snapshots of closed inventory days

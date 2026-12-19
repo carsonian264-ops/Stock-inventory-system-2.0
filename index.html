@@ -75,7 +75,7 @@
             <div class="summary-row" id="summaryRow"></div>
 
             <div class="toolbar">
-                <input type="text" id="searchBox" placeholder="Search by brand…" oninput="render()">
+                <input type="text" id="searchBox" name="brandSearch" autocomplete="new-password" readonly onfocus="this.removeAttribute('readonly')" placeholder="Search by brand…" oninput="render()">
                 <button class="btn ghost" onclick="openPOModal()">📋 Purchase Order</button>
                 <button class="btn ghost" onclick="openPastDayModal()">🕘 View Past Day</button>
                 <button class="btn ghost" onclick="openSyncModal()">🔗 Sync via Code</button>
@@ -86,7 +86,7 @@
                 <button class="btn ghost" onclick="triggerLoadBackup()">📂 Load Backup</button>
                 <input type="file" id="backupFileInput" accept=".json" style="display:none"
                     onchange="handleBackupFile(event)">
-                <button class="btn" onclick="closeAllDays()">Close Day &amp; Carry Forward</button>
+                <button class="btn" id="closeDayButton" onclick="closeAllDays()">Close Day &amp; Carry Forward</button>
             </div>
 
             <div class="ledger-wrap">
@@ -204,8 +204,9 @@
     <div class="modal-overlay no-print" id="restoreConfirmModal">
         <div class="modal-box" style="max-width:460px;">
             <div class="modal-title">⚠️ Replace Current Ledger?</div>
-            <div class="modal-sub">Restoring this backup will replace everything currently in your ledger and history.
-                This can't be undone unless you have another backup.</div>
+            <div class="modal-sub">Restoring this backup will replace all data in your currently selected workspace:
+                inventory, Fixed configuration, bartender and ledger date, sales history, and daily archives.
+                This cannot be undone unless you have another complete backup.</div>
             <div class="modal-actions">
                 <button class="btn ghost" onclick="cancelRestore()">Cancel</button>
                 <button class="btn" onclick="confirmRestore()">Yes, Restore Backup</button>
