@@ -1,133 +1,301 @@
-# Stock Inventory System
+# 📦 Stock Inventory System 2.0
 
-A single-page ledger app for tracking daily stock, sales, and stock status by brand — built for bartenders and small shops that need something simpler than a spreadsheet but more structured than a notebook.
+### Smarter Inventory Management. Better Stock Control. Clearer Business Insights.
 
-Currency is displayed in **Ksh**.
+**Stock Inventory System 2.0** is a full-stack inventory and sales management application designed to help businesses organise stock, monitor sales activity, manage daily operations and maintain reliable inventory records.
+
+Built with a PostgreSQL-backed architecture, a Node.js and Express backend, and a JavaScript-powered frontend, the system moves beyond basic spreadsheet-style stock tracking towards a structured, database-driven inventory management solution.
+
+Whether you're managing a retail operation, tracking products by brand, or monitoring daily stock movement, the goal is simple: make inventory management more organised, reliable and accessible.
 
 ---
 
-## Files
+## 🚀 What Makes It Different?
 
-You have two ways to run this system:
+Traditional inventory tracking can become difficult as businesses grow. Records get scattered, daily calculations become repetitive, and keeping historical information organised becomes increasingly important.
 
-| File | Use it when… |
+Stock Inventory System 2.0 brings essential inventory operations together in one application.
+
+- **Structured inventory management:** Keep track of stock quantities, sales and remaining inventory.
+- **Reliable data storage:** Use PostgreSQL rather than relying solely on browser-based storage.
+- **Account management:** Register, authenticate and manage access to the application.
+- **Workspace organisation:** Support workspace and team membership management.
+- **Historical records:** Preserve sales history and daily inventory archives.
+- **Data portability:** Back up and restore important inventory information.
+
+## ✨ Core Features
+
+### 📦 1. Inventory Management
+
+Manage inventory through an organised ledger designed around daily stock operations.
+
+- Track products by brand.
+- Record opening stock and newly received stock.
+- Monitor total available stock.
+- Record sales quantities.
+- Calculate closing stock automatically.
+- Track product prices and sales totals.
+- Monitor stock availability.
+- Search inventory records.
+
+### 📊 2. Sales Tracking & Reports
+
+Keep a historical record of business activity.
+
+- Record sales history.
+- Associate historical records with business dates.
+- Review sales trends over time.
+- Access daily inventory archives.
+- Organise historical business information.
+
+### 📅 3. Daily Stock Management
+
+The daily closing process helps maintain continuity between business days.
+
+- Close the current business day.
+- Archive the day's inventory records.
+- Carry closing quantities forward into the next day's opening stock.
+- Reset daily stock and sales fields where appropriate.
+- Preserve historical records for later review.
+
+### 🔐 4. Authentication & Workspace Management
+
+The application includes a backend-driven account and workspace architecture.
+
+- User registration and authentication.
+- Database-backed session management.
+- Workspace management.
+- Team membership management.
+- Workspace-specific inventory operations.
+
+### 💾 5. Backup & Restore
+
+Protect important business records with dedicated backup functionality.
+
+- Download inventory backups.
+- Restore previously saved backups.
+- Preserve inventory records and fixed configuration.
+- Include sales history and daily archives in complete backups.
+- Validate backup data before restoration.
+
+### 🛠️ 6. Additional Productivity Features
+
+- Purchase order preparation.
+- CSV data exports.
+- Print-friendly inventory records.
+- Dark mode.
+- Inventory search.
+- Sales reporting.
+
+---
+
+## 🧰 Technology Stack
+
+The project uses a modern web development stack.
+
+| Component | Technology |
 |---|---|
-| **`stock_inventory.html`** | You just want one file. Open it directly — everything (HTML, CSS, JS) is bundled inside. This is the version that works in Claude's preview. |
-| **`index.html` + `styles.css` + `script.js`** | You want the code split apart for editing or hosting. All three files must stay in the same folder — `index.html` loads the other two by filename. |
-
-Both versions are functionally identical and are kept in sync.
-
----
-
-## Getting Started
-
-1. Open `stock_inventory.html` (or `index.html`, if using the split files).
-2. You'll land on the **welcome screen** — click **Enter System**.
-3. **First time only:** you'll be asked to choose a username and password.
-4. After that, returning visits just ask for the password. Use **Logout** in the header to lock it again, or **reset it** from the login screen if you've forgotten it (this deletes the saved login entirely — the next person to open the file sets a new one).
-
-Your data saves automatically as you work — there's no separate "Save" button to remember.
+| Frontend | HTML5 |
+| Styling | CSS3 |
+| Frontend logic | JavaScript |
+| Backend runtime | Node.js |
+| Backend framework | Express.js |
+| Database | PostgreSQL |
+| Database communication | Node.js PostgreSQL integration |
+| Authentication | Backend-managed authentication and sessions |
+| Version control | Git & GitHub |
 
 ---
 
-## The Ledger Table
+## 🏗️ System Architecture
 
-Each row tracks one brand, with 15 blank rows to start (use **+ Add Row** for more).
+The application follows a client-server architecture.
 
-| Column | Meaning |
+```mermaid
+flowchart TD
+    A["User / Web Browser"] --> B["Frontend"]
+    B --> C["JavaScript API Requests"]
+    C --> D["Node.js + Express Backend"]
+    D --> E["Authentication & Sessions"]
+    D --> F["Inventory Routes"]
+    D --> G["Workspace & Team Routes"]
+    D --> H["Sales & Archive Operations"]
+    E --> I[("PostgreSQL Database")]
+    F --> I
+    G --> I
+    H --> I
+```
+
+### Architecture Overview
+
+**Frontend:** Provides the user interface and communicates with backend endpoints.
+
+**Backend:** Handles application logic, authentication, inventory operations, workspace management and data validation.
+
+**Database:** PostgreSQL stores application data, including user accounts, inventory information, sales history and workspace-related records.
+
+This separation makes the application easier to maintain and provides a foundation for future expansion.
+
+---
+
+## 📂 Project Structure
+
+```text
+Stock-inventory-system-2.0/
+│
+├── backend/
+│   ├── database/
+│   │   ├── migrations/
+│   │   └── schema.sql
+│   │
+│   ├── middleware/
+│   ├── routes/
+│   │
+│   ├── db.js
+│   ├── server.js
+│   └── package.json
+│
+├── js/
+│   ├── inventory.js
+│   ├── login.js
+│   └── storage.js
+│
+├── index.html
+├── style.css
+├── .gitignore
+└── README.md
+```
+
+---
+
+## ⚙️ Getting Started
+
+### Prerequisites
+
+Before running the application, make sure you have:
+
+- Node.js and npm.
+- PostgreSQL.
+- Git.
+- A code editor such as Visual Studio Code or VSCodium.
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/carsonian264-ops/Stock-inventory-system-2.0.git
+```
+
+### 2. Navigate into the project
+
+```bash
+cd Stock-inventory-system-2.0
+```
+
+### 3. Install backend dependencies
+
+```bash
+cd backend
+npm install
+```
+
+### 4. Configure PostgreSQL
+
+Create a PostgreSQL database and configure the backend's database connection and required authentication/session environment variables.
+
+Use the project's database configuration as the reference for the required environment variable names.
+
+Make sure your local `.env` file is never committed to GitHub.
+
+### 5. Initialise the database
+
+Set up the database using the schema and migration files provided in:
+
+```text
+backend/database/
+```
+
+For an existing database, follow the migration history rather than applying an already-applied migration again.
+
+### 6. Start the backend
+
+From the `backend` directory:
+
+```bash
+node server.js
+```
+
+The local application is configured to use port `3000`.
+
+Open:
+
+```text
+http://localhost:3000
+```
+
+*Note: Database credentials, environment variables and database initialisation must be configured before the application can run successfully.*
+
+---
+
+## 🔒 Security & Data Reliability
+
+Data integrity and reliable application behaviour are important parts of this project.
+
+The application includes:
+
+- Backend-managed authentication.
+- Database-backed user sessions.
+- Workspace-aware request handling.
+- Server-side inventory operations.
+- Backup validation and restore safeguards.
+- Protection against editing data when required database information fails to load.
+- Environment-based configuration for sensitive credentials.
+
+Production deployment and additional security verification remain part of the project's launch preparation.
+
+---
+
+## 🗺️ Development Roadmap
+
+Stock Inventory System 2.0 is being developed incrementally.
+
+| Development area | Progress |
 |---|---|
-| No. | Row number — stays fixed to that row even while searching |
-| Brand | Product name (editable) |
-| Opening Stock | Stock on hand at the start of the day |
-| New Stock | Stock received/restocked during the day |
-| Total Stock | *Auto-calculated:* Opening + New Stock |
-| Closing Stock | *Auto-calculated:* Total Stock − Sales Stock |
-| Sales Stock | Running total sold — see below |
-| Price (Ksh) | Unit price |
-| Totals | *Auto-calculated:* Sales Stock × Price |
-| Status | **In Stock** or **Out of Stock**, based on Closing Stock |
-
-### Sales Stock — quick-add instead of mental math
-
-The Sales Stock total is directly editable (for corrections), **and** has a small "+ add sale" box beside it. Type just the current buyer's quantity and press Enter — it adds to the running total automatically, so you never have to add up multiple sales in your head. There's also a small reset (↺) button to zero it out if needed.
-
-### Bartender name & date
-
-Above the table: a **Name of Bartender** field and a **Date** field (defaults to today, editable). Both save automatically and appear on exports and printouts.
+| Frontend inventory interface | Completed |
+| PostgreSQL integration | Completed |
+| Backend API development | Completed |
+| Authentication and sessions | Implemented |
+| Workspace and team management | Implemented |
+| Sales history and daily archives | Implemented |
+| Backup and restore | Implemented |
+| UX improvements and reliability | Completed |
+| Production hosting and deployment | Planned |
+| Production security verification | Planned |
+| Live application testing | Planned |
 
 ---
 
-## Closing the Day
+## 🎯 Project Vision
 
-Click **Close Day & Carry Forward** to:
+The long-term vision is to develop Stock Inventory System 2.0 into a dependable inventory management platform that makes daily business operations easier to manage.
 
-1. **Archive** the entire current table as a snapshot, filed under the date shown in the Date field.
-2. **Carry stock forward** — each row's Closing Stock becomes tomorrow's Opening Stock; New Stock and Sales Stock reset to 0.
-3. **Advance the Date field** to the next day automatically.
-4. Log each row to the sales-history trend log (used by the Reports tab).
-
-Use **🕘 View Past Day** in the toolbar to look up any previously archived date — it opens a read-only view of that day's table exactly as it was closed.
+Future development can focus on expanding reporting capabilities, improving team workflows, strengthening production infrastructure and making the platform accessible to businesses through a reliable hosted application.
 
 ---
 
-## Account & Access
+## 🤝 Contributions & Feedback
 
-- **🔑 Change Password** — rotate your password without a full reset. Asks for your current password first.
-- **Reset login** — from the sign-in screen, if you've forgotten your password. This clears the saved login entirely; whoever opens the file next sets a brand-new one.
-- **Passwords are hashed, not stored as plain text** — a salted SHA-256 hash is what actually gets saved, using the browser's built-in Web Crypto API. Even someone looking directly at the saved data doesn't see your actual password.
+Suggestions, bug reports and constructive feedback are welcome.
 
----
-
-## Moving Data Between Devices
-
-Three ways to get your data from one place to another, depending on the situation:
-
-- **🔗 Sync via Code** — turns today's table (plus bartender/date) into a short text code you can copy and paste into the app on another device. Quicker than a file when you just need to move the working table over. Doesn't carry sales history or day archives.
-- **💾 Save Backup / 📂 Load Backup** — downloads or restores your entire ledger (table + full history + day archives) as a `.json` file. The complete copy — use this for real backups, not just quick transfers.
-- **🌐 Team Mode** — for working from the *same* table across devices or with other people at the same time, rather than transferring copies back and forth. See below.
+If you're interested in contributing, improving the application or exploring potential collaboration, feel free to get in touch through GitHub.
 
 ---
 
-## Team Mode — Shared Access
+## 👨‍💻 Developer
 
-By default, your table is private to you. **Team Mode** switches you to a shared table instead — visible and editable by anyone else who also turns Team Mode on for this same file.
+**Developed by:** [carsonian264-ops](https://github.com/carsonian264-ops)
 
-- Off by default. Turning it on requires an explicit confirmation, since it's a real change in who can see your data.
-- Your personal table isn't deleted or merged when you switch — it's just set aside. Turn Team Mode off anytime to go back to it exactly as you left it.
-- A blue banner appears across the top whenever Team Mode is active, so it's always obvious which table you're looking at.
-- Want your current table to *become* the shared one instead of starting fresh? Turn on Team Mode, then use **Load Backup** or **Sync via Code** to bring your data in.
-- Reports, day archives, and sales history all follow the same switch — turning Team Mode on or off moves everything together, not just the live table.
+**Repository:** [Stock Inventory System 2.0](https://github.com/carsonian264-ops/Stock-inventory-system-2.0)
 
 ---
 
-## Other Features
-
-- **📋 Purchase Order** — auto-lists every out-of-stock brand with an editable reorder quantity and a print-ready order sheet with a total cost.
-- **📊 Reports tab** — sales totals over time, filterable by month or all-time, built from the day-close history log.
-- **🖨 Print Ledger** — a clean, print-only version of the table (no buttons or inputs).
-- **📊 Export CSV** — downloads the current table (and a separate export for the Reports history).
-- **🌙 Dark mode** — toggle in the header; remembered between visits.
-- **Search** — filter the table by brand name.
-
----
-
-## How Saving Works
-
-Data saves automatically after every edit — there's no manual save step. A few things worth knowing:
-
-- If a save fails (shown as a banner at the top of the table), **don't close the tab** — your edits are still there, just not yet confirmed saved. Use **Retry Save**, or download a backup as insurance.
-- The system retries failed saves automatically a few times before giving up and showing you a banner, so brief connection hiccups usually resolve on their own without you noticing.
-- If loading your data fails when opening the file, you'll see a banner offering **Retry** or **Continue anyway** — the second option starts a fresh table without assuming your old data is gone, since the app can't always tell "nothing saved yet" apart from "a real problem happened."
-
-If failures persist across many attempts, that generally points to a temporary issue with the storage service itself rather than something wrong with your data — retrying later, or using Save Backup in the meantime, is the right move.
-
----
-
-## Formulas Reference
-
-```
-Total Stock    = Opening Stock + New Stock
-Closing Stock  = Total Stock − Sales Stock
-Totals (Ksh)   = Sales Stock × Price
-Status         = "Out of Stock" if Closing Stock ≤ 0, otherwise "In Stock"
-```
+*Built with JavaScript, Node.js, Express and PostgreSQL. Designed to make inventory management more organised, reliable and scalable.*
